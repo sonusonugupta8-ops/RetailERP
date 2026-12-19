@@ -37,18 +37,13 @@ public sealed partial class Store
     public string Aging(string name, bool supplier)
     {
         Require(User != "", "Sign in.");
-        var remaining = Balance(name, supplier);
         var result = new long[4];
-        foreach (var r in Rows(@"select day,sum(value) from journal where party=@0 and account=@1 and value*@2>0 group by day order by day desc",
-            name, supplier ? "Payable" : "Receivable", supplier ? -1 : 1))
+        foreach (var d in Outstanding(name, supplier))
         {
-            if (remaining <= 0) break;
-            int days = (DateTime.Today - DateTime.ParseExact(r[0], "yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture)).Days;
-            var value = Math.Min(Math.Abs(long.Parse(r[1])), remaining);
-            result[days <= 30 ? 0 : days <= 60 ? 1 : days <= 90 ? 2 : 3] += value;
-            remaining -= value;
+            var days = (DateTime.Today - DateTime.ParseExact(d.Day, "yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture)).Days;
+            result[days <= 30 ? 0 : days <= 60 ? 1 : days <= 90 ? 2 : 3] += d.Due;
         }
-        return "FIFO estimate • 0–30 / 31–60 / 61–90 / 91+ days\n" + string.Join("   /   ", result.Select(Money));
+        return "0–30 / 31–60 / 61–90 / 91+ days\n" + string.Join(" / ", result.Select(Money));
     }
     public void Release(string sku, long refundId, bool discard)
     {

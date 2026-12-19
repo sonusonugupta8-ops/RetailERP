@@ -26,13 +26,17 @@ public partial class MainWindow
         Require(db.Manager, "Manager required.");
         var path = Box("CSV path", Path.Combine(Root, "products.csv"));
         const string header = "SKU,Name,Barcode,Price,Stock";
+        var map = Box("Source headers in target order", header);
         Dialog("Import products", () => { }, "Preview", () =>
         {
             var rows = File.ReadLines(V(path)).Take(502).ToList(); Require(rows.Count > 1 && rows.Count <= 501, "Use 1–500 rows.");
-            var cols = rows[0].Split(','); var items = new List<Item>(); var errors = new List<string>();
+            var cols = rows[0].Split(',').Select(x => x.Trim()).ToArray();
+            var mapped = V(map).Split(',').Select(x => x.Trim()).ToArray();
+            Require(mapped.Length == 5 && mapped.Distinct().Count() == 5 && mapped.All(x => cols.Count(c => c == x) == 1), "Match each target to one distinct source column.");
+            var positions = mapped.Select(x => Array.IndexOf(cols, x)).ToArray(); var items = new List<Item>(); var errors = new List<string>();
             for (int i = 1; i < rows.Count; i++) try
                 {
-                    var cells = rows[i].Split(','); string Get(string h) => cells[Array.IndexOf(cols, h)].Trim();
+                    var cells = rows[i].Split(','); string Get(string h) => cells[positions[Array.IndexOf(header.Split(','), h)]].Trim();
                     Require(cells.Length == cols.Length && !rows[i].Contains('"'), "Plain CSV only, no embedded commas or quotes.");
                     var p = new Item { Sku = Get("SKU"), Name = Get("Name"), Code = Get("Barcode"), Rate = Parse(Get("Price")), Stock = Parse(Get("Stock"), 1000) };
                     Require(p.Sku != "" && p.Name != "" && p.Rate >= 0 && p.Stock >= 0, "Invalid values.");
@@ -42,14 +46,14 @@ public partial class MainWindow
                 catch (Exception e) { errors.Add("Row " + (i + 1) + " • " + e.Message); }
             Dialog("Preview • " + items.Count + " products", Import, errors.Count == 0 ? "Import" : null, () => Work(() => db.Import(items), () => Go(2)),
             T(string.Join("\n", errors.Concat(items.Take(20).Select(p => p.Sku + " " + p.Name + " " + Money(p.Rate) + " × " + N(p.Stock, 1000))))));
-        }, T("Plain CSV • headers may be reordered"), T(header), path, B("Create blank template", () => { using var f = new StreamWriter(File.Open(V(path), FileMode.CreateNew)); f.WriteLine(header); Error.Text = "Template saved."; }));
+        }, T("Plain CSV • headers may be reordered"), T(header), map, path, B("Create blank template", () => { using var f = new StreamWriter(File.Open(V(path), FileMode.CreateNew)); f.WriteLine(header); Error.Text = "Template saved."; }));
     }
     void Purchases()
     {
         var box = Stack(Row("*,*", B("Suppliers", () => Parties(false, true)), B("＋ Purchase order", () =>
         {
-            var supplier = Box("Exact supplier name"); var sku = Box("SKU"); var qty = Box("Quantity");
-            Dialog("Order at catalog cost", () => { }, "Place order", () => { db.Order(V(supplier), V(sku), Parse(V(qty), 1000)); Go(3); }, supplier, sku, qty);
+            var supplier = Box("Exact supplier name"); var sku = Box("SKU,quantity"); sku.AcceptsReturn = true; sku.Height = 110; var invoice = Box("Supplier invoice • blank for open orders");
+            Dialog("Order at catalog cost", () => { }, "Place order", () => { db.Purchase(V(supplier), V(sku), V(invoice)); Go(3); }, supplier, T("One SKU,quantity per line. An invoice receives all lines immediately."), sku, invoice);
         }, true)), T("Open orders", 19, true));
         void Add(string[] r, bool reverse)
         {

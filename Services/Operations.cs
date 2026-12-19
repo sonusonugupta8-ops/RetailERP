@@ -79,8 +79,7 @@ public sealed partial class Store
             var quarantine = l.Product.Kind.StartsWith("Pharm", StringComparison.OrdinalIgnoreCase) || Get("profile").StartsWith("Pharm", StringComparison.OrdinalIgnoreCase);
             Exec("insert into refunds(sale,sku,qty,total,tax,cost,quarantine,day) values(@0,@1,@2,@3,@4,@5,@6,@7)", id, sku, qty, amount, tax, cost, quarantine ? qty : 0, Today);
             if (!quarantine) { Exec("update items set stock=stock+@1 where sku=@0", sku, qty); Move(sku, qty, "Return " + b.Number); }
-            var credited = long.Parse(One("select coalesce(sum(-value),0) from journal where ref=@0 and account='Receivable' and value<0", b.Number));
-            var due = Math.Min(amount, Math.Min(Math.Max(0, b.Credit - credited), Math.Max(0, Balance(b.Customer, false))));
+            var due = b.Credit == 0 ? 0 : Math.Min(amount, Outstanding(b.Customer, false).Where(x => x.Reference == b.Number).Sum(x => x.Due));
             Journal(b.Number, b.Customer, "Sales", "Receivable", due);
             Journal(b.Number, b.Customer, "Sales", "Cash", amount - due);
             Journal(b.Number, b.Customer, "GST", "Sales", tax);
@@ -92,7 +91,7 @@ public sealed partial class Store
     public void Settle(string name, bool supplier, long amount)
     {
         Require(Manager && amount > 0 && amount <= Balance(name, supplier), "Check permissions and outstanding amount.");
-        Journal("Settlement", name, supplier ? "Payable" : "Cash", supplier ? "Cash" : "Receivable", amount);
+        ApplyPayment(name, supplier, amount);
     }
     public void Expense(string note, long amount)
     {

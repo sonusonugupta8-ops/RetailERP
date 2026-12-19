@@ -23,13 +23,7 @@ public partial class MainWindow
             bool replace = File.Exists(live);
             Dialog("Restore " + shop + "?", Restore, "Restore", () =>
             {
-                var u = V(name); var p = V(password); var cu = V(current); var cp = V(secret); var temp = Path.Combine(Root, Guid.NewGuid() + ".db");
-                Work(() =>
-                {
-                    if (replace) { using var old = new Store(live); old.Login(cu, cp); old.Backup(BackupPath); }
-                    Store.Recover(file, temp, u, p);
-                    if (replace) File.Replace(temp, live, null); else File.Move(temp, live);
-                }, Start);
+                var u = V(name); var p = V(password); var cu = V(current); var cp = V(secret); Work(() => Store.RestoreShop(file, live, u, p, cu, cp, BackupPath), Start);
             }, T(replace ? "This replaces the current shop after creating a safety backup." : "Creates a new local shop."), replace ? Stack(current, secret) : T(""));
         }, path, name, password);
     }
@@ -46,6 +40,26 @@ public partial class MainWindow
         {
             var name = Box("Existing username"); var roles = new ComboBox { ItemsSource = new[] { "Cashier", "Manager" }, SelectedIndex = 0 };
             Dialog("Operator access", () => { }, "Save", () => { db.ChangeRole(V(name), (string)roles.SelectedItem!); Go(6); }, name, roles);
+        }));
+        box.Children.Add(B("Receipt template and fiscal year", () =>
+        {
+            var logo = Box("PNG or JPEG path • blank keeps current logo");
+            var footer = Box("Receipt footer", db.Get("footer"));
+            var month = Box("First month", db.Get("month") == "" ? "4" : db.Get("month"));
+            var remove = new CheckBox { Content = "Remove logo" };
+            Dialog("Invoice settings", () => { }, "Save", () =>
+            {
+                Require(int.TryParse(V(month), out var m) && m >= 1 && m <= 12, "Month must be 1–12.");
+                if (V(logo) != "")
+                {
+                    Require(new FileInfo(V(logo)).Length <= 500000, "Use an image below 500 KB.");
+                    var bytes = File.ReadAllBytes(V(logo)); using var codec = SkiaSharp.SKCodec.Create(new MemoryStream(bytes));
+                    Require(codec != null && codec.Info.Width <= 1500 && codec.Info.Height <= 1500, "Use a valid logo up to 1500 pixels.");
+                    db.Set("logo", Convert.ToBase64String(bytes));
+                }
+                if (remove.IsChecked == true) db.Set("logo", "");
+                db.Set("footer", V(footer)); db.Set("month", m.ToString()); Go(6);
+            }, logo, remove, footer, T("Financial year start month (1–12)"), month);
         }));
         box.Children.Add(T("Receipt width", 17, true));
         box.Children.Add(Row("*,*,*", new[] { "A4", "58mm", "80mm" }.Select(x => B(x, () => { db.Set("paper", x); Go(6); }, db.Get("paper") == x)).ToArray()));
@@ -68,16 +82,21 @@ public partial class MainWindow
     void Schedule()
     {
         if (demo || db.Role != "Owner" || !int.TryParse(db.Get("keep"), out var k) || k <= 0) return;
-        var path = Path.Combine(Root, "daily-" + Store.Today + ".db");
-        if (!File.Exists(path)) db.Backup(path);
-        Store.Inspect(path);
-        foreach (var file in Directory.GetFiles(Root, "daily-????-??-??.db").OrderByDescending(x => x).Skip(k))
-            if (DateTime.TryParseExact(Path.GetFileNameWithoutExtension(file).Substring(6), "yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.None, out _)) File.Delete(file);
+        db.Daily(Root, k, DateTime.Today); lastDaily = Store.Today;
+    }
+    string lastDaily = "";
+    void ExportDocument(string text)
+    {
+        var file = Path.Combine(Root, "receipt-" + Guid.NewGuid() + ".pdf");
+        var width = db.Get("paper"); var logo = db.Get("logo");
+        Work(() => PdfOutput.Save(file, width, text.Split('\n'), logo), () => Dialog("PDF saved", () => { }, null, null, T(file), B("Open", () => Process.Start(new ProcessStartInfo(file) { UseShellExecute = true }))));
     }
     void Print(string text) => Paper("<pre>" + WebUtility.HtmlEncode(text) + "</pre>");
     void Paper(string html)
     {
         var width = db.Get("paper"); if (width != "58mm" && width != "80mm") width = "A4";
+        var logo = db.Get("logo");
+        if (logo != "") html = "<img style='max-width:100%;max-height:60px' src='data:image/png;base64," + WebUtility.HtmlEncode(logo) + "'>" + html;
         var file = Path.Combine(Root, "print-" + Guid.NewGuid() + ".html");
         File.WriteAllText(file, "<!doctype html><meta charset=utf-8><title>RetailERP</title><style>@page{margin:3mm;" + (width == "A4" ? "size:A4" : "") + "}body{width:" + (width == "A4" ? "190mm" : width == "58mm" ? "50mm" : "72mm") + ";margin:auto}pre{font:14px/1.55 sans-serif;white-space:pre-wrap;overflow-wrap:anywhere}</style>" + html + "<script>window.print()</script>");
         try { Process.Start(new ProcessStartInfo(file) { UseShellExecute = true }); } catch { throw new Exception("Open this file to print or save PDF: " + file); }

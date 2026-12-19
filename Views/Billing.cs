@@ -15,10 +15,10 @@ namespace RetailERP.Views;
 public partial class MainWindow
 {
     void FocusSearch() => Dispatcher.UIThread.Post(() => { search.Focus(); search.SelectAll(); });
-    void RefreshCart() { Cart.Calculate(); db.Draft(Cart); Go(1); }
+    void RefreshCart() { db.Price(Cart); db.Draft(Cart); Go(1); }
     void Billing()
     {
-        Cart.Calculate(); search = Box("");
+        db.Price(Cart); search = Box("");
         search.Height = 48; search.FontSize = 16; search.BorderBrush = Brush.Parse("#00847D"); search.VerticalContentAlignment = VerticalAlignment.Center;
         var results = Stack(); var popup = new ScrollViewer { Content = results, MaxHeight = Math.Min(160, Math.Max(75, Bounds.Height - 520)), IsVisible = false };
         void Add(Item p)
@@ -32,6 +32,21 @@ public partial class MainWindow
             foreach (var p in matches)
             {
                 var unit = B(p + "   •   " + p.Sku + "    " + Money(p.Rate) + "    Stock " + N(p.Stock, 1000) + "   " + p.Expiry, () => Add(p));
+                if (p.LotGroup != "" || p.PacksPerBox > 1)
+                {
+                    var choose = B("Units / lots", () =>
+                    {
+                        var qty = Box("Quantity", "1");
+                        var scale = new ComboBox { ItemsSource = new[] { "Base units", "Packs", "Boxes" }, SelectedIndex = 0 };
+                        Dialog(p.Name, () => { }, "Add", () =>
+                        {
+                            long n = checked(Parse(V(qty), 1000) * (scale.SelectedIndex == 0 ? 1 : scale.SelectedIndex == 1 ? p.PackSize : p.PackSize * p.PacksPerBox));
+                            Require(n > 0, "Check quantity.");
+                            if (p.LotGroup != "") db.Allocate(Cart, p, n); else Cart.Add(p, n); RefreshCart();
+                        }, qty, scale, T(p.LotGroup == "" ? "Selected SKU" : "Earliest expiry first across matching lots"));
+                    });
+                    results.Children.Add(Row("*,Auto", unit, choose)); continue;
+                }
                 results.Children.Add(p.PackSize > 1 ? Row("*,Auto", unit, B("Pack × " + p.PackSize, () => { Cart.AddPack(p, 1); RefreshCart(); })) : unit);
             }
             if (matches.Count == 0) results.Children.Add(B("No matches   ·   Add product", () => Product(null)));
@@ -56,7 +71,7 @@ public partial class MainWindow
             if (e.Key == Key.Escape) { search.Text = ""; popup.IsVisible = false; }
         });
         var hint = T("Search product or scan barcode", 16); hint.Opacity = .78; hint.Margin = new Thickness(12, 0, 64, 0); hint.IsHitTestVisible = false;
-        var shortcut = T("F2    ▥"); shortcut.HorizontalAlignment = HorizontalAlignment.Right; shortcut.Margin = new Thickness(0, 0, 12, 0); shortcut.IsHitTestVisible = false;
+        var shortcut = T(Hint(Key.F2) + "    ▥"); shortcut.HorizontalAlignment = HorizontalAlignment.Right; shortcut.Margin = new Thickness(0, 0, 12, 0); shortcut.IsHitTestVisible = false;
         search.TextChanged += (_, _) => hint.IsVisible = V(search) == "";
         var field = new Grid(); field.Children.Add(search); field.Children.Add(hint); field.Children.Add(shortcut);
         var top = Row("2*,*", field, B(Cart.Customer == "" ? "♙   Walk-in customer     ⌄" : Cart.Customer, () => Parties(true)));
@@ -89,7 +104,7 @@ public partial class MainWindow
                         Foreground = Brush.Parse(p.Name == "White Tee" ? "#BBC4D1" : p.Name == "Navy Polo" ? "#24395A" : "#347DA4"),
                         Data = Geometry.Parse(p.Name.Contains("Jeans") ? "M4,0 H26 L30,45 H19 L15,16 11,45 H0 Z" : p.Kind == "Clothing" ? "M0,10 L12,1 Q20,12 28,1 L40,10 34,18 30,15 30,40 10,40 10,15 6,18 Z" : "M0,10 L20,0 40,10 20,20 Z M0,13 L18,23 18,42 0,32 Z M22,23 L40,13 40,32 22,42 Z")
                     };
-                    label = Row("Auto,*", art, title);
+                    label = Row("Auto,*", Picture(p.Sku, art), title);
                 }
                 var remove = B("×", () => { Cart.Lines.Remove(l); if (Cart.Gross < Cart.Discount) Cart.Discount = 0; RefreshCart(); }); ToolTip.SetTip(remove, "Remove " + p.Name);
                 var row = Row(widths, label, T(p.Variant + " " + p.Batch), Row("40,*,40", B("−", () => Set(l.Qty - 1000)), qty, B("+", () => Set(l.Qty + 1000))), Right(Money(l.Rate)), Right(Money(l.Gross)), remove);
@@ -99,9 +114,9 @@ public partial class MainWindow
         var add = Row("*,Auto,Auto", B("＋   Add item", () => { Match(); FocusSearch(); }), B("Held / quotes", Held), B("Clear", Clear));
         Button Pay(string m) => B(m, () => { Cart.Method = m; Cart.Upi = Cart.Received = Cart.Credit = 0; RefreshCart(); }, Cart.Method == m);
         var pay = Stack(T("Payment method", 16, true), Row("*,*,*,*", Pay("Cash"), Pay("UPI"), Pay("Card"), B("More", Tender)), T(Cart.Credit + Cart.Upi > 0 ? "UPI " + Money(Cart.Upi) + " • Due " + Money(Cart.Credit) : "Change   " + Money(Cart.Change)));
-        var sum = Stack(Row("*,Auto", T("Subtotal"), Right(Money(Cart.Gross))), Row("*,Auto", B("Discount   F6", Discount), Right("−" + Money(Cart.Discount))), Row("*,Auto", T("GST in total"), Right(Money(Cart.Tax))), Row("*,Auto", T("Total", 23, true), T(Money(Cart.Total), 27, true)));
+        var sum = Stack(Row("*,Auto", T("Subtotal"), Right(Money(Cart.Gross))), Row("*,Auto", B("Discount   " + Hint(Key.F6), Discount), Right("−" + Money(Cart.Discount))), Row("*,Auto", T("GST in total"), Right(Money(Cart.Tax))), Row("*,Auto", T("Total", 23, true), T(Money(Cart.Total), 27, true)));
         var bottom = Row("1.25*,20,*", pay, new Separator { Width = 1, Height = 125 }, sum);
-        var footer = Row("*,*,1.65*", B("Ⅱ   Hold    F4", Hold), B("Print    F8", () => Preview(Cart)), B("✓   Complete sale    F10", Checkout, true)); footer.Height = 50; foreach (var c in footer.Children.OfType<Button>()) { c.Height = 48; c.FontSize = 16; }
+        var footer = Row("*,*,1.65*", B("Ⅱ   Hold    " + Hint(Key.F4), Hold), B("Print    " + Hint(Key.F8), () => Preview(Cart)), B("✓   Complete sale    " + Hint(Key.F10), Checkout, true)); footer.Height = 50; foreach (var c in footer.Children.OfType<Button>()) { c.Height = 48; c.FontSize = 16; }
         Page.Content = Down("Auto,Auto,Auto,*,Auto,Auto,Auto", top, popup, head, list, add, bottom, footer); FocusSearch();
     }
     void Discount()
@@ -143,13 +158,21 @@ public partial class MainWindow
     }
     void Preview(Basket b)
     {
-        var receipt = b.Receipt();
+        var receipt = b.Receipt() + "\n" + db.Get("footer");
         if (b.Number != "")
         {
             var returned = db.One("select coalesce(sum(total),0) from refunds where sale=@0", b.Id);
             if (db.One("select sale from refunds where sale=@0", b.Id) != "") receipt += "\nReturned: " + Money(long.Parse(returned));
         }
-        Dialog(b.Number == "" ? "Draft preview" : b.Number + "   •   " + Money(b.Total), () => { }, b.Number == "" ? "Continue" : "New sale", () => Go(1), T(receipt, 16), B("Print / Save PDF", () => Print(receipt)), b.Number != "" ? B("Return items", () => Returns(b)) : T("Not posted"));
+        Dialog(b.Number == "" ? "Draft preview" : b.Number + "   •   " + Money(b.Total), () => { }, b.Number == "" ? "Continue" : "New sale", () => Go(1), T(receipt, 16), Row("*,*", B("Print", () => Print(receipt)), B("Save PDF", () => ExportDocument(receipt))), b.Number != "" ? Row("*,*", B("Return items", () => Returns(b)), B("Credit notes", () =>
+        {
+            var notes = Stack();
+            foreach (var row in db.Rows("select id from refunds where sale=@0", b.Id))
+            {
+                var note = db.CreditNote(long.Parse(row[0]));
+                notes.Children.Add(Stack(T(note), B("Save PDF", () => ExportDocument(note))));
+            }
+            Dialog("Credit notes", () => Preview(b), null, null, notes.Children.Count == 0 ? T("No returns") : notes);
+        })) : T("Not posted"));
     }
 }
-

@@ -103,13 +103,13 @@ public sealed partial class Store : IDisposable
         if (!inventory) return Rows(@"select data,stock from items where active=1 and stock>0 and (expiry='' or expiry>=@1)
         and (name like @0 or sku like @0 or code like @0)
         order by case when expiry='' then '9999' else expiry end,name limit 30", s + "%", Today).Select(Load).ToList();
-        return Rows(@"select data,stock from items where (@1=0 or (@1=1 and active=1 and stock<=minimum) or (@1=2 and expiry<>'' and expiry<=date('now','localtime','+60 days')) or (@1=3 and active=0)) and (name like @0 or sku like @0 or code like @0)
+        return Rows(@"select data,stock from items where (@1=0 or (@1=1 and active=1 and stock<=minimum) or (@1=2 and expiry<>'' and expiry<=date('now','localtime','+60 days')) or (@1=3 and active=0) or (@1=4 and active=1)) and (name like @0 or sku like @0 or code like @0)
         order by case when expiry='' then '9999' else expiry end,name limit 30 offset @2", s + "%", filter, page * 30).Select(Load).ToList();
     }
     public void Import(IEnumerable<Item> items) => Atomic(() => { foreach (var p in items) Save(p); });
     public void Save(Item p, bool edit = false)
     {
-        Require(p.BulkQty >= 0 && p.BulkRate >= 0 && (p.BulkQty == 0 || p.BulkRate > 0) && p.PackSize > 0 && Manager && p.Name != "" && p.Sku != "" && p.Rate >= 0 && p.Cost >= 0 && p.Tax >= 0 && p.Tax <= 10000 && p.Stock >= 0 && p.Minimum >= 0, "Check permission, product and amounts.");
+        Require(p.BulkQty >= 0 && p.BulkRate >= 0 && (p.BulkQty == 0 || p.BulkRate > 0) && p.PacksPerBox > 0 && p.PackSize > 0 && Manager && p.Name != "" && p.Sku != "" && p.Rate >= 0 && p.Cost >= 0 && p.Tax >= 0 && p.Tax <= 10000 && p.Stock >= 0 && p.Minimum >= 0, "Check permission, product and amounts.");
         if (p.Expiry != "") DateTime.ParseExact(p.Expiry, "yyyy-MM-dd", CultureInfo.InvariantCulture);
         Require(p.Serial == "" || p.Stock == 0 || p.Stock == 1000, "One unit per serial.");
         Atomic(() =>
@@ -117,7 +117,7 @@ public sealed partial class Store : IDisposable
             Require(One("select sku from items where sku<>@0 and (code=@0 or sku=nullif(@1,''))", p.Sku, p.Code) == "", "Conflicting SKU or barcode.");
             if (edit)
             {
-                var old = Find(p.Sku);
+                var old = Find(p.Sku); if (old.Rate != p.Rate) Audit("Rate " + p.Sku + " " + old.Rate + " to " + p.Rate);
                 Require(old.Serial == p.Serial && old.Batch == p.Batch && old.Unit == p.Unit, "Create another SKU for a different serial, batch or base unit.");
                 if (old.Stock > 0) Require(old.Cost == p.Cost, "Cost is fixed while stock remains. Use another lot.");
             }
@@ -152,12 +152,13 @@ public sealed partial class Store : IDisposable
             var prior = One("select data from sales where id=@0", b.Id);
             if (prior != "") { b = Read<Basket>(prior); return; }
             Require(b.Lines.Count > 0 && (Manager || b.Discount == 0), "Empty sale or discount requires manager.");
-            b.Calculate();
+            Price(b, true);
             Require(b.Method == "Cash" || b.Method == "UPI" || b.Method == "Card", "Select payment.");
             Require(b.Upi >= 0 && b.Credit >= 0 && b.Upi <= b.Total && b.Credit <= b.Total - b.Upi && b.Received >= 0 && b.Change >= 0 && (b.Method == "Cash" || b.Received == 0), "Check tender amounts.");
             if (b.ExchangeOf != "") Require(One("select sale from refunds where sale=@0", b.ExchangeOf) != "", "Exchange requires a posted return.");
             if (b.Credit > 0) Require(Manager && One("select name from parties where kind='Customer' and name=@0 and cap>=@1+(select coalesce(sum(value),0) from journal where party=@0 and account='Receivable')", b.Customer, b.Credit) != "", "Credit not authorized or over limit.");
-            var year = DateTime.Today.Year - (DateTime.Today.Month < 4 ? 1 : 0);
+            var month = int.TryParse(Get("month"), out var m) ? m : 4;
+            var year = DateTime.Today.Year - (DateTime.Today.Month < month ? 1 : 0);
             var key = "sequence" + year; long.TryParse(Get(key), out var seq); Set(key, (++seq).ToString());
             b.Number = Get("prefix") + "/" + year + "/" + seq.ToString("D5"); b.Shop = Get("shop") + " " + Get("details") + " " + Get("place"); b.Date = DateTime.Today.ToString("dd-MM-yyyy"); b.Operator = User;
             Exec("insert into sales values(@0,@1,@2,@3,@4,@5,@6)", b.Id, b.Number, Today, b.Customer, b.Total, b.Tax, Pack(b));
@@ -189,4 +190,3 @@ public sealed partial class Store : IDisposable
         Add("101", "Navy Polo", "M", 50000, 2000); Add("102", "Classic Jeans", "32", 90000, 1000); Add("103", "White Tee", "L", 30000, 1000); Draft(b); return b;
     }
 }
-

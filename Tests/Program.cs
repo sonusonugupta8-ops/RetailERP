@@ -119,4 +119,36 @@ if (Array.IndexOf(args, "--bench") >= 0)
     var cart = new Basket(); cart.Add(found[0]); timer.Restart(); store.Post(cart); Console.WriteLine("Commit ms " + timer.ElapsedMilliseconds);
     Console.WriteLine("Working set MB " + Environment.WorkingSet / 1048576);
 }
+using (var s = new Store(path))
+{
+    s.Login("Demo", "test-only");
+    var a = new Item { Sku = "L1", Name = "Lot item", LotGroup = "S", Expiry = "2090-01-01", Rate = 1000, Cost = 500 };
+    var z = new Item { Sku = "L2", Name = a.Name, LotGroup = "S", Expiry = "2091-01-01", Rate = 1000, Cost = 500 };
+    s.Save(a); s.Save(z); s.Purchase("Source", "L1,1\nL2,5", "Multi");
+    Reject(() => s.Purchase("Source", "L1,1\nL2,-5", "Invalid")); Check(s.Find("L1").Stock == 1000);
+    s.Party("Buyer", "", "Customer", 50000);
+    var first = new Basket { Customer = "Buyer", Credit = 2000 }; s.Allocate(first, z, 2000); Check(first.Lines.Count == 2 && first.Lines[0].Product.Sku == "L1");
+    var posted = s.Post(first); var other = new Basket { Customer = "Buyer", Credit = 1000 }; other.Add(s.Find("L2")); s.Post(other);
+    s.ApplyPayment("Buyer", false, 2000, posted.Number); s.VoidSale(first.Id); Check(s.Balance("Buyer", false) == 1000);
+    Console.WriteLine("Multi-line purchase, expiry allocation and invoice payment passed");
+}
+foreach (var paper in new[] { "A4", "58mm", "80mm" })
+{
+    var pdf = Path.Combine(dir, paper + ".pdf"); PdfOutput.Save(pdf, paper, System.Linq.Enumerable.Repeat("Invoice ₹20.00", 100));
+    Check(System.Text.Encoding.ASCII.GetString(File.ReadAllBytes(pdf), 0, 4) == "%PDF");
+}
+Console.WriteLine("All PDF sizes passed");
+var safety = Path.Combine(dir, "safety.db"); var snapshot = Path.Combine(dir, "daily-2026-02-03.db");
+using (var s = new Store(path))
+{
+    s.Login("Demo", "test-only");
+    s.SetPrice("Buyer", "L2", 650); var b = new Basket { Customer = "Buyer" }; b.Add(s.Find("L2")); s.Price(b); Check(s.Post(b).Total == 650);
+    Check(s.CreditNote(1).Contains("CN-1")); Require(s.Reconcile() == "Balanced", s.Reconcile());
+    for (int i = 1; i <= 3; i++) s.Daily(dir, 2, new DateTime(2026, 2, i));
+    Check(Directory.GetFiles(dir, "daily-*.db").Length == 2);
+    s.Configure("Changed", "General", "", "T", "");
+}
+Store.RestoreShop(snapshot, path, "Demo", "test-only", "Demo", "test-only", safety);
+Check(Store.Inspect(path) == "Test" && Store.Inspect(safety) == "Changed");
+Console.WriteLine("Pricing, credit note, daily retention, existing database restore passed");
 Directory.Delete(dir, true);

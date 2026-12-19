@@ -37,7 +37,10 @@ public partial class MainWindow : Window
         SizeChanged += (_, e) => { if (!busy && !Shade.IsVisible && Shell.IsVisible && e.NewSize.Width < 1020 && !rail) { rail = true; Guard(() => Go(tab)); } };
         Closing += (_, e) => { if (busy) e.Cancel = true; };
         Opened += (_, _) => { if (Environment.GetCommandLineArgs().Contains("--capture-demo")) Capture(); else Guard(Start); };
-        Closed += (_, _) => db?.Dispose();
+        var timer = new DispatcherTimer { Interval = TimeSpan.FromMinutes(5) };
+        timer.Tick += (_, _) => { if (!busy && Shell.IsVisible && !demo && db.Role == "Owner" && lastDaily != Store.Today) Guard(Schedule); };
+        timer.Start();
+        Closed += (_, _) => { timer.Stop(); db?.Dispose(); };
         Identity.Click += (_, _) => Ask("Sign out?", "Your draft will remain on this workstation.", Start);
         AddHandler(KeyDownEvent, Keys, Avalonia.Interactivity.RoutingStrategies.Tunnel);
     }
@@ -113,7 +116,9 @@ public partial class MainWindow : Window
     }
     void EnterShop()
     {
-        Dismiss(); Shell.IsVisible = true; Schedule(); Cart = db.Resume() ?? new(); compact = db.Get("compact") == "1";
+        Dismiss(); Shell.IsVisible = true; Schedule(); var keys = db.Get("keys-" + db.User).Split(',');
+        shortcuts = keys.Length == standard.Length ? keys.Select(x => (Key)Enum.Parse(typeof(Key), x)).ToArray() : standard;
+        Cart = db.Resume() ?? new(); compact = db.Get("compact") == "1";
         RequestedThemeVariant = db.Get("dark") == "1" ? ThemeVariant.Dark : ThemeVariant.Light;
         rail = Bounds.Width < 1050; Identity.Content = db.Get("shop") + "   •   " + db.User;
         Go(Cart.Lines.Count > 0 || db.Get("start-" + db.User) == "Billing" || ((demo || !db.Manager) && db.Get("start-" + db.User) == "") ? 1 : 0);
@@ -133,7 +138,8 @@ public partial class MainWindow : Window
         if (busy) return;
         if (Shade.IsVisible) { if (e.Key == Key.Escape && !locked) { var a = cancel; Dismiss(); Guard(() => a?.Invoke()); e.Handled = true; } return; }
         if (!Shell.IsVisible) return;
-        Action? action = e.Key switch
+        var index = Array.IndexOf(shortcuts, e.Key); if (index < 0) return;
+        Action? action = standard[index] switch
         {
             Key.F1 => () => { Go(1); if (Cart.Lines.Count > 0) Clear(); }
             ,
@@ -150,5 +156,3 @@ public partial class MainWindow : Window
         if (action != null) { e.Handled = true; Guard(action); }
     }
 }
-
-
