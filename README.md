@@ -1,0 +1,65 @@
+# RetailERP desktop evaluation build
+
+Avalonia 11.3.12, CommunityToolkit.Mvvm 8.2.1 and Microsoft.Data.Sqlite. This build is for evaluation with synthetic records. It has no online activation or remote service.
+
+## Run on Windows
+
+From PowerShell in this directory, with a compatible SDK and the .NET 10 runtime installed, run the following commands. The legacy build also requires .NET Framework 4.8.
+
+```powershell
+Set-Location D:\Projects\RetailERP
+dotnet restore RetailERP.csproj --force
+dotnet build RetailERP.csproj -c Release -f net10.0
+dotnet build RetailERP.csproj -c Release -f net48
+dotnet run --project RetailERP.csproj -c Release -f net10.0 --no-build
+dotnet run --project RetailERP.csproj -c Release -f net48 --no-build
+```
+
+Close the first app before opening another version. Use one workstation and one running instance per shop. Do not put a live database on shared storage. Both versions use the same local data directory.
+
+## First use
+
+- Try demo opens a separate Urban Wear database. Settings can reload the three-line sample. Its four pieces total ₹2,200 with ₹100 off. Enter 2500 under More for ₹400 change. For split payment choose Cash and enter 1000 received and 1100 additional UPI. The payment entries are manual records. Do not enter card credentials.
+- Create shop opens an empty store. Enter the business profile, address, contact, GSTIN if applicable, prefix, paper size and owner login. Keep the owner password safe. There is no remote password recovery. Currency is INR and numbering uses the April–March year. Settings includes operator access, theme, start screen, shop details and backups.
+- Inventory → Product creates a SKU. Use distinct SKUs for each variant, serial and lot. Enter prices in rupees per base unit, GST in percent, quantity in base units to three decimals, and expiry as yyyy-MM-dd. Use type Pharmacy for medicine or a profile starting with Pharmacy. Set units per pack for a strip. Set an item inactive to retire it. Stock shows movement history, adjustments, quarantine review and label printing.
+- CSV accepts up to 500 unquoted records per import with headers SKU,Name,Barcode,Price,Stock in any order. Use the template action and a new filename. The preview shows the first 20 valid records and validation errors. Import writes the batch in one transaction.
+- Purchases → Suppliers creates a supplier. Place a single-SKU order using the supplier name and SKU. Select an open order to receive some or all units with a supplier invoice number. The receipt posts stock at catalog cost. Select a receipt for a purchase return. Select a party to view balances or record cash settlement.
+- Billing supports F1 new, F2 search, F3 customers, F4 hold/resume, F5 refresh, F6 discount, F8 preview and F10 post. Type a SKU or scan a barcode with an Enter suffix. Press Enter to commit quantity edits. Use Held / quotes to recover saved carts. The latest active draft is shared on this workstation. Committed edits are saved, individual keystrokes are not.
+- Reports opens recent invoices for reprint, return or reversal. Exchange starts a new linked sale after a refund. It does not automatically net the tender. Review cash and credit amounts before handing over money. Reports → Accounts and expenses provides date filters, CSV export and printing of the displayed page. Cash and ledger entries use signed debit balances. Aging is an estimate using oldest debt first.
+- Printing opens local HTML in the default browser. Select the actual paper size and printer or Save as PDF. No invoice is posted by a print operation. If printing fails, open Reports to retry. Local HTML and CSV files contain plaintext records.
+
+## Backup and recovery
+
+The Windows directory is %LOCALAPPDATA%\RetailERP. On other platforms the app uses Environment.SpecialFolder.LocalApplicationData with the RetailERP subdirectory. shop.db and demo.db stay outside the application folder. Passwords are salted PBKDF2 hashes. Databases, exports, receipts and backups are not encrypted by the app. Restrict OS access and use encrypted storage. Test only with synthetic records.
+
+Owners can select Settings → Back up now. Copy the verified backup to separate protected storage. A positive daily retention count creates a dated copy on owner login and prunes older daily copies. Zero disables it. No background scheduler runs while closed.
+
+Sign out and choose Restore backup. Enter the backup path and backup owner credentials. Inspect the shop name. To replace an existing shop provide the current owner's credentials too. A pre-restore snapshot is taken before replacement. Use only trusted backups. Recovery requires a readable current database when replacing an existing shop. Keep a separate offline copy for disaster recovery.
+
+## Verification
+
+```powershell
+dotnet build Tests/Tests.csproj -c Release
+dotnet Tests/bin/Release/net10.0/Tests.dll --bench
+.\Tests\bin\Release\net48\Tests.exe --bench
+node Tests/sql.cjs
+dotnet run --project RetailERP.csproj -f net10.0 -c Release --no-build -- --capture-demo
+dotnet run --project RetailERP.csproj -f net48 -c Release --no-build -- --capture-demo
+dotnet list RetailERP.csproj package --include-transitive --vulnerable
+```
+
+The console tests use temporary databases. Omit --bench to skip 100,000 synthetic products. Node 24 is optional for SQL preparation checks. The capture command opens a real window, renders the demo, exercises F10, creates an isolated shop, simulates barcode entry and checks persisted cash and stock after reconnecting. It replaces the named screenshots and capture-status.txt in the working directory. It does not use your shop. See VERIFICATION.md for limitations.
+
+## Distribution preparation
+
+```powershell
+foreach ($rid in 'win-x64','osx-arm64','osx-x64') {
+    dotnet publish RetailERP.csproj -c Release -f net10.0 -r $rid --self-contained false
+}
+dotnet build RetailERP.csproj -f net48 -c Release
+```
+
+These are unsigned test outputs. For Windows package the entire target publish folder with its native libraries and verify the .NET 10 prerequisite. For legacy x86 use the complete net48 output including redirects, x86 native files and resources. Check the 4.8 prerequisite on a real Windows 7 SP1 test PC. Sign the app and installer before distribution. Preserve user data during upgrade and uninstall.
+
+On macOS use net10.0 only. Prepare a separate .app bundle per architecture, include the runtime or document the prerequisite, preserve native assets, set the executable permission and bundle metadata, then sign, notarize and test on-device. No installers or certificates are included. Before redistribution collect notices for the NuGet dependency tree and bundled fonts. No paid Avalonia extensions are used.
+

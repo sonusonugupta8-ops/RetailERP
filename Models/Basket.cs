@@ -1,0 +1,82 @@
+using System;
+using System.Collections.Generic;
+using System.Globalization;
+using System.IO;
+using System.Linq;
+using System.Xml.Serialization;
+
+namespace RetailERP.Models;
+
+public class Item
+{
+    public string Sku = "", Code = "", Name = "", Variant = "", Unit = "pc", Batch = "", Expiry = "", Kind = "", Details = "", Hsn = "", Serial = "";
+    public long PackSize = 1, BulkQty, BulkRate;
+    public string Category = "", Brand = "", Manufacturer = "", Composition = "", Rack = "", Color = "", Warranty = "";
+    public long Rate, Cost, Stock, Minimum, Tax, Mrp;
+    public bool Inclusive, Inactive;
+    public override string ToString() => Name + "  " + Variant + "  " + Batch;
+}
+public class Line
+{
+    public Item Product = new();
+    public long Qty, Discount, Tax;
+    public long Rate => Product.BulkQty > 0 && Qty >= Product.BulkQty ? Product.BulkRate : Product.Rate;
+    public long Gross => Basket.Round(Rate * (decimal)Qty / 1000);
+    public long Total => Gross - Discount + (Product.Inclusive ? 0 : Tax);
+    public long Cost => Basket.Round(Product.Cost * (decimal)Qty / 1000);
+}
+public class Basket
+{
+    public string Id = Guid.NewGuid().ToString("N"), Customer = "", Method = "Cash", Reference = "", Number = "", Date = "", Shop = "", Operator = "";
+    public string ExchangeOf = "", Prescription = "", Prescriber = "";
+    public bool Interstate;
+    public long Discount, Received, Upi, Credit;
+    public List<Line> Lines = new();
+    public long Gross => Lines.Sum(l => l.Gross);
+    public long Total => Lines.Sum(l => l.Total);
+    public long Tax => Lines.Sum(l => l.Tax);
+    public long Change => Received == 0 ? 0 : checked(Received + Upi + Credit - Total);
+    public static long Round(decimal d) => checked((long)Math.Round(d, 0, MidpointRounding.AwayFromZero));
+    public static string Money(long n) => "₹" + (n / 100m).ToString("N" + (n % 100 == 0 ? "0" : "2"), CultureInfo.GetCultureInfo("en-IN"));
+    public static long Parse(string? text, int scale = 100)
+    {
+        if (!decimal.TryParse(text, NumberStyles.AllowDecimalPoint | NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out var x) || x * scale != decimal.Truncate(x * scale)) throw new Exception("Enter a valid number with the correct precision.");
+        return checked((long)(x * scale));
+    }
+    public static void Require(bool ok, string error) { if (!ok) throw new InvalidOperationException(error); }
+    public void AddPack(Item item, long packs) => Add(item, checked(packs * item.PackSize * 1000));
+    public void Add(Item item, long qty = 1000)
+    {
+        var l = Lines.Find(x => x.Product.Sku == item.Sku);
+        if (l == null) Lines.Add(l = new Line { Product = item });
+        l.Qty = checked(l.Qty + qty);
+    }
+    public void Calculate()
+    {
+        var gross = Gross;
+        Require(Discount >= 0 && Discount <= gross, "Check discount.");
+        long cumulative = 0, allocated = 0;
+        foreach (var line in Lines)
+        {
+            Require(line.Qty > 0, "Quantity must be positive.");
+            cumulative += line.Gross;
+            var next = gross == 0 ? 0 : Round(cumulative * (decimal)Discount / gross);
+            line.Discount = next - allocated; allocated = next;
+            var p = line.Product;
+            line.Tax = Round((line.Gross - line.Discount) * (decimal)p.Tax / (10000 + (p.Inclusive ? p.Tax : 0)));
+        }
+    }
+    public string Receipt()
+    {
+        Calculate();
+        return Shop + "\n" + (Number == "" ? "DRAFT • NOT POSTED" : Number + "    " + Date) + "\n" + (Customer == "" ? "Walk-in customer" : Customer) + "\n\n" +
+        string.Join("\n", Lines.Select(l => $"{l.Product} {l.Product.Hsn} {l.Product.Serial}\n{l.Qty / 1000m:0.###} {l.Product.Unit} × {Money(l.Rate)}    {Money(l.Gross)}")) +
+        "\n\nSubtotal   " + Money(Gross) + "\nDiscount   " + Money(Discount) + "\n" + (Interstate ? "IGST " + Money(Tax) : "CGST " + Money(Tax / 2) + "   SGST " + Money(Tax - Tax / 2)) +
+        "\nTotal   " + Money(Total) + "\n" + Method + "   " + Money(Total - Upi - Credit) + (Upi > 0 ? "   UPI " + Money(Upi) : "") + (Credit > 0 ? "   Due " + Money(Credit) : "") + (Received > 0 ? "\nTendered   " + Money(Received) : "") + "\nChange   " + Money(Change);
+    }
+    public static string Pack<T>(T value)
+    {
+        using var sw = new StringWriter(); new XmlSerializer(typeof(T)).Serialize(sw, value); return sw.ToString();
+    }
+    public static T Read<T>(string data) => (T)new XmlSerializer(typeof(T)).Deserialize(new StringReader(data))!;
+}

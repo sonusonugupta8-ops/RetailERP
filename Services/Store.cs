@@ -1,0 +1,192 @@
+using Microsoft.Data.Sqlite;
+using RetailERP.Models;
+using static RetailERP.Models.Basket;
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using System.Globalization;
+using System.Security.Cryptography;
+namespace RetailERP.Services;
+
+public sealed partial class Store : IDisposable
+{
+    readonly SqliteConnection db;
+    SqliteTransaction? tx;
+    public string User { get; private set; } = "";
+    public string Role { get; private set; } = "";
+    public bool Manager => Role == "Owner" || Role == "Manager";
+    public static string Today => DateTime.Today.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
+    public Store(string path)
+    {
+        db = new SqliteConnection(new SqliteConnectionStringBuilder { DataSource = path, Pooling = false, ForeignKeys = true }.ToString());
+        db.Open();
+        if (One("pragma user_version") == "0") Atomic(() => Exec(@"
+        create table settings(k text primary key,v text);
+        create table users(name text primary key,role text,salt blob,hash blob);
+        create table audit(at text default current_timestamp,actor text,event text);
+        create table items(sku text primary key collate nocase,code text unique,name text collate nocase,stock integer check(stock>=0),minimum integer,expiry text,serial text unique,active int,data text);
+        create index names on items(name);create index codes on items(code collate nocase);
+        create table moves(sku text references items,qty integer,reason text,at text default current_timestamp);
+        create table parties(name text primary key,phone text,kind text,cap integer);
+        create table drafts(id text primary key,state text,data text);
+        create table sales(id text primary key,num text unique,day text,party text,total integer,tax integer,data text);
+        create index days on sales(day);
+        create table lines(id text references sales,sku text references items,qty integer,total integer,cost integer,tax integer,primary key(id,sku));
+        create table journal(day text,ref text,party text,account text,value integer,actor text);
+        create index accounts on journal(account,party,day);
+        pragma user_version=1;"));
+        Upgrade();
+    }
+    partial void Upgrade();
+    public void Dispose() => db.Dispose();
+    SqliteCommand Cmd(string sql, params object[] args)
+    {
+        var c = db.CreateCommand(); c.Transaction = tx; c.CommandText = sql;
+        for (int i = 0; i < args.Length; i++) c.Parameters.AddWithValue("@" + i, args[i]); return c;
+    }
+    internal int Exec(string sql, params object[] args) { using var c = Cmd(sql, args); return c.ExecuteNonQuery(); }
+    internal List<string[]> Rows(string sql, params object[] args)
+    {
+        using var c = Cmd(sql, args); using var r = c.ExecuteReader(); var list = new List<string[]>();
+        while (r.Read()) list.Add(Enumerable.Range(0, r.FieldCount).Select(i => r[i].ToString()!).ToArray()); return list;
+    }
+    internal string One(string sql, params object[] args) { using var c = Cmd(sql, args); return c.ExecuteScalar()?.ToString() ?? ""; }
+    void Atomic(Action a)
+    {
+        if (tx != null) { a(); return; }
+        using var t = db.BeginTransaction(); tx = t;
+        try { a(); t.Commit(); } finally { tx = null; }
+    }
+    public string Get(string key) => One("select v from settings where k=@0", key);
+    internal void Set(string key, string value) => Exec("insert or replace into settings values(@0,@1)", key, value);
+    void Audit(string message) => Exec("insert into audit(actor,event) values(@0,@1)", User, message);
+    public void Create(string name, string prefix, string profile, string details, string owner, string password)
+    {
+        Require(Get("shop") == "" && name != "" && prefix != "", "Enter shop name and prefix.");
+        Atomic(() =>
+        {
+            Set("shop", name); Set("prefix", prefix); Set("profile", profile); Set("details", details);
+            AddUser(owner, password, "Owner");
+        });
+    }
+    static byte[] Hash(string password, byte[] salt)
+    {
+#if NET48
+        using var k=new Rfc2898DeriveBytes(password,salt,600000,HashAlgorithmName.SHA256);return k.GetBytes(32);
+#else
+        return Rfc2898DeriveBytes.Pbkdf2(password, salt, 600000, HashAlgorithmName.SHA256, 32);
+#endif
+    }
+    public void AddUser(string name, string password, string role)
+    {
+        Require((Role == "Owner" || One("select name from users limit 1") == "") && name != "" && password.Length >= 8, "Owner only. Enter username and at least eight password characters.");
+        var salt = new byte[16]; using var rng = RandomNumberGenerator.Create(); rng.GetBytes(salt);
+        Exec("insert into users values(@0,@1,@2,@3)", name, role, salt, Hash(password, salt)); Audit("Created " + role + " " + name);
+    }
+    public void Login(string name, string password)
+    {
+        using var c = Cmd("select role,salt,hash from users where name=@0", name); using var r = c.ExecuteReader();
+        Require(r.Read() && Hash(password, (byte[])r[1]).SequenceEqual((byte[])r[2]), "Invalid credentials.");
+        Role = r.GetString(0); User = name;
+    }
+    public void Party(string name, string phone, string kind, long limit)
+    {
+        Require(User != "" && name != "" && limit >= 0 && (Manager || limit == 0), "Check name or credit permission.");
+        Exec("insert into parties values(@0,@1,@2,@3)", name, phone, kind, limit);
+    }
+    static Item Load(string[] r) { var p = Read<Item>(r[0]); p.Stock = long.Parse(r[1]); return p; }
+    public Item Find(string sku) => Load(Rows("select data,stock from items where sku=@0", sku).Single());
+    public List<Item> Search(string s = "", int page = 0, bool inventory = false, int filter = 0)
+    {
+        var exact = Rows("select data,stock from items where (code=@0 or sku=@0) and active=1", s);
+        if (!inventory && exact.Count > 0) return exact.Select(Load).ToList();
+        if (!inventory) return Rows(@"select data,stock from items where active=1 and stock>0 and (expiry='' or expiry>=@1)
+        and (name like @0 or sku like @0 or code like @0)
+        order by case when expiry='' then '9999' else expiry end,name limit 30", s + "%", Today).Select(Load).ToList();
+        return Rows(@"select data,stock from items where (@1=0 or (@1=1 and active=1 and stock<=minimum) or (@1=2 and expiry<>'' and expiry<=date('now','localtime','+60 days')) or (@1=3 and active=0)) and (name like @0 or sku like @0 or code like @0)
+        order by case when expiry='' then '9999' else expiry end,name limit 30 offset @2", s + "%", filter, page * 30).Select(Load).ToList();
+    }
+    public void Import(IEnumerable<Item> items) => Atomic(() => { foreach (var p in items) Save(p); });
+    public void Save(Item p, bool edit = false)
+    {
+        Require(p.BulkQty >= 0 && p.BulkRate >= 0 && (p.BulkQty == 0 || p.BulkRate > 0) && p.PackSize > 0 && Manager && p.Name != "" && p.Sku != "" && p.Rate >= 0 && p.Cost >= 0 && p.Tax >= 0 && p.Tax <= 10000 && p.Stock >= 0 && p.Minimum >= 0, "Check permission, product and amounts.");
+        if (p.Expiry != "") DateTime.ParseExact(p.Expiry, "yyyy-MM-dd", CultureInfo.InvariantCulture);
+        Require(p.Serial == "" || p.Stock == 0 || p.Stock == 1000, "One unit per serial.");
+        Atomic(() =>
+        {
+            Require(One("select sku from items where sku<>@0 and (code=@0 or sku=nullif(@1,''))", p.Sku, p.Code) == "", "Conflicting SKU or barcode.");
+            if (edit)
+            {
+                var old = Find(p.Sku);
+                Require(old.Serial == p.Serial && old.Batch == p.Batch && old.Unit == p.Unit, "Create another SKU for a different serial, batch or base unit.");
+                if (old.Stock > 0) Require(old.Cost == p.Cost, "Cost is fixed while stock remains. Use another lot.");
+            }
+            Exec(edit ? "update items set code=nullif(@1,''),name=@2,minimum=@4,expiry=@5,active=@7,data=@8 where sku=@0" :
+            "insert into items values(@0,nullif(@1,''),@2,@3,@4,@5,nullif(@6,''),@7,@8)", p.Sku, p.Code, p.Name, p.Stock, p.Minimum, p.Expiry, p.Serial, p.Inactive ? 0 : 1, Pack(p));
+            if (!edit) { Move(p.Sku, p.Stock, "Opening"); Journal("Opening " + p.Sku, "", "Stock", "Capital", Round(p.Stock * (decimal)p.Cost / 1000)); }
+            Audit("Catalog " + p.Sku);
+        });
+    }
+    void Move(string sku, long q, string why) => Exec("insert into moves(sku,qty,reason) values(@0,@1,@2)", sku, q, why);
+    void Journal(string id, string party, string dr, string cr, long amount)
+    {
+        if (amount != 0) Exec("insert into journal values(@0,@1,@2,@3,@5,@6),(@0,@1,@2,@4,-@5,@6)", Today, id, party, dr, cr, amount, User);
+    }
+    public void Draft(Basket b, string state = "Active")
+    {
+        Require(User != "", "Login required.");
+        if (One("select id from sales where id=@0", b.Id) == "") Exec("insert or replace into drafts values(@0,@1,@2)", b.Id, state, Pack(b));
+    }
+    public Basket? Resume(string id = "")
+    {
+        var xml = id == "" ? One("select data from drafts where state='Active' order by rowid desc limit 1") : One("select data from drafts where id=@0", id);
+        return xml == "" ? null : Read<Basket>(xml);
+    }
+    public Basket Post(Basket input)
+    {
+        Require(User != "", "Login required.");
+        Require(input.Customer == "" || One("select kind from parties where name=@0", input.Customer) == "Customer", "Unknown customer.");
+        var b = Read<Basket>(Pack(input));
+        Atomic(() =>
+        {
+            var prior = One("select data from sales where id=@0", b.Id);
+            if (prior != "") { b = Read<Basket>(prior); return; }
+            Require(b.Lines.Count > 0 && (Manager || b.Discount == 0), "Empty sale or discount requires manager.");
+            b.Calculate();
+            Require(b.Method == "Cash" || b.Method == "UPI" || b.Method == "Card", "Select payment.");
+            Require(b.Upi >= 0 && b.Credit >= 0 && b.Upi <= b.Total && b.Credit <= b.Total - b.Upi && b.Received >= 0 && b.Change >= 0 && (b.Method == "Cash" || b.Received == 0), "Check tender amounts.");
+            if (b.ExchangeOf != "") Require(One("select sale from refunds where sale=@0", b.ExchangeOf) != "", "Exchange requires a posted return.");
+            if (b.Credit > 0) Require(Manager && One("select name from parties where kind='Customer' and name=@0 and cap>=@1+(select coalesce(sum(value),0) from journal where party=@0 and account='Receivable')", b.Customer, b.Credit) != "", "Credit not authorized or over limit.");
+            var year = DateTime.Today.Year - (DateTime.Today.Month < 4 ? 1 : 0);
+            var key = "sequence" + year; long.TryParse(Get(key), out var seq); Set(key, (++seq).ToString());
+            b.Number = Get("prefix") + "/" + year + "/" + seq.ToString("D5"); b.Shop = Get("shop") + " " + Get("details") + " " + Get("place"); b.Date = DateTime.Today.ToString("dd-MM-yyyy"); b.Operator = User;
+            Exec("insert into sales values(@0,@1,@2,@3,@4,@5,@6)", b.Id, b.Number, Today, b.Customer, b.Total, b.Tax, Pack(b));
+            foreach (var l in b.Lines)
+            {
+                var p = Find(l.Product.Sku);
+                Require(!p.Inactive && p.Stock >= l.Qty && (p.Expiry == "" || string.CompareOrdinal(p.Expiry, Today) >= 0) && (p.Serial == "" || l.Qty == 1000), "Unavailable or expired: " + p.Name);
+                p.Stock = l.Product.Stock; Require(Pack(p) == Pack(l.Product), "Catalog changed. Re-add " + p.Name);
+                Exec("update items set stock=stock-@1 where sku=@0", p.Sku, l.Qty);
+                Exec("insert into lines values(@0,@1,@2,@3,@4,@5)", b.Id, p.Sku, l.Qty, l.Total, l.Cost, l.Tax); Move(p.Sku, -l.Qty, b.Number);
+                Journal(b.Number, b.Customer, "Cost", "Stock", l.Cost);
+            }
+            Journal(b.Number, b.Customer, b.Method, "Sales", b.Total - b.Upi - b.Credit);
+            Journal(b.Number, b.Customer, "UPI", "Sales", b.Upi);
+            Journal(b.Number, b.Customer, "Receivable", "Sales", b.Credit);
+            Journal(b.Number, b.Customer, "Sales", "GST", b.Tax);
+            Exec("delete from drafts where id=@0", b.Id); Audit("Sale " + b.Number);
+        }); return b;
+    }
+    public Basket Demo()
+    {
+        Require(Get("prefix") == "DEMO" && User == "Demo", "Demo database only.");
+        var b = new Basket { Discount = 10000 };
+        void Add(string sku, string name, string size, long rate, int qty)
+        {
+            if (One("select sku from items where sku=@0", sku) == "") Save(new Item { Sku = sku, Name = name, Variant = size, Rate = rate, Stock = 50000, Kind = "Clothing" });
+            b.Add(Find(sku), qty);
+        }
+        Add("101", "Navy Polo", "M", 50000, 2000); Add("102", "Classic Jeans", "32", 90000, 1000); Add("103", "White Tee", "L", 30000, 1000); Draft(b); return b;
+    }
+}
+
