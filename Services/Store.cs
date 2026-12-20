@@ -16,10 +16,27 @@ public sealed partial class Store : IDisposable
     public string Role { get; private set; } = "";
     public bool Manager => Role == "Owner" || Role == "Manager";
     public static string Today => DateTime.Today.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
-    public Store(string path)
+    public static string ShopName(string path)
     {
-        db = new SqliteConnection(new SqliteConnectionStringBuilder { DataSource = path, Pooling = false, ForeignKeys = true }.ToString());
+        using var connection = new SqliteConnection(new SqliteConnectionStringBuilder { DataSource=path, Mode=SqliteOpenMode.ReadOnly, Pooling=false }.ToString());
+        connection.Open();
+        using var command=connection.CreateCommand();
+        command.CommandText="select v from settings where k='shop'";
+        return command.ExecuteScalar()?.ToString()??"";
+    }
+    public Store(string path) : this(path, false) { }
+    private Store(string path, bool worker)
+    {
+        db = new SqliteConnection(new SqliteConnectionStringBuilder { DataSource = path, Mode = worker ? SqliteOpenMode.ReadWrite : SqliteOpenMode.ReadWriteCreate, Pooling = false, ForeignKeys = true }.ToString());
         db.Open();
+        try {
+        if (worker)
+        {
+            Require(One("pragma user_version")=="3","Shop changed during sync.");
+            tracking=true;
+            return;
+        }
+        var existing = One("pragma user_version")!="0";
         if (One("pragma user_version") == "0") Atomic(() => Exec(@"
         create table settings(k text primary key,v text);
         create table users(name text primary key,role text,salt blob,hash blob);
@@ -36,6 +53,8 @@ public sealed partial class Store : IDisposable
         create index accounts on journal(account,party,day);
         pragma user_version=1;"));
         Upgrade();
+        EnableTracking(existing);
+        } catch { db.Dispose(); throw; }
     }
     partial void Upgrade();
     public void Dispose() => db.Dispose();
@@ -55,10 +74,15 @@ public sealed partial class Store : IDisposable
     {
         if (tx != null) { a(); return; }
         using var t = db.BeginTransaction(); tx = t;
-        try { a(); t.Commit(); } finally { tx = null; }
+        try {
+            if(tracking) Exec("update sync_state set batch=@0",Guid.NewGuid().ToString("N"));
+            a();
+            if(tracking) Exec("update sync_state set batch=null");
+            t.Commit();
+        } finally { tx = null; }
     }
     public string Get(string key) => One("select v from settings where k=@0", key);
-    internal void Set(string key, string value) => Exec("insert or replace into settings values(@0,@1)", key, value);
+    internal void Set(string key, string value) => Exec("insert into settings values(@0,@1) on conflict(k) do update set v=excluded.v", key, value);
     void Audit(string message) => Exec("insert into audit(actor,event) values(@0,@1)", User, message);
     public void Create(string name, string prefix, string profile, string details, string owner, string password)
     {
@@ -95,7 +119,12 @@ public sealed partial class Store : IDisposable
         Exec("insert into parties values(@0,@1,@2,@3)", name, phone, kind, limit);
     }
     static Item Load(string[] r) { var p = Read<Item>(r[0]); p.Stock = long.Parse(r[1]); return p; }
-    public Item Find(string sku) => Load(Rows("select data,stock from items where sku=@0", sku).Single());
+    public Item Find(string sku)
+    {
+        var matches=Rows("select data,stock from items where sku=@0",sku);
+        Require(matches.Count>0,"Product "+sku+" was not found. Search by name or scan the barcode.");
+        return Load(matches[0]);
+    }
     public List<Item> Search(string s = "", int page = 0, bool inventory = false, int filter = 0)
     {
         var exact = Rows("select data,stock from items where (code=@0 or sku=@0) and active=1", s);
@@ -107,8 +136,22 @@ public sealed partial class Store : IDisposable
         order by case when expiry='' then '9999' else expiry end,name limit 30 offset @2", s + "%", filter, page * 30).Select(Load).ToList();
     }
     public void Import(IEnumerable<Item> items) => Atomic(() => { foreach (var p in items) Save(p); });
+    public void ValidateNew(Item p)
+    {
+        var shop=Profile;
+        var type=Business.For(p.Kind,shop==Business.Mixed?Business.General:shop);
+        Require(shop==Business.Mixed||type==shop,"Product type must match the shop.");
+        Require(!string.IsNullOrWhiteSpace(p.Sku)&&!string.IsNullOrWhiteSpace(p.Name),"Name and SKU are required.");
+        Require(p.Unit.Any(char.IsLetter),"Enter a base unit such as tablet, bottle, kg or pc. Enter the quantity in Opening stock.");
+        Require(p.Stock>=0&&p.Cost>=0,"Opening stock and cost cannot be negative.");
+        var visible=Visible(type);
+        Require(!visible.Contains(6)||!string.IsNullOrWhiteSpace(p.Batch),"Batch is required.");
+        Require(!visible.Contains(8)||!string.IsNullOrWhiteSpace(p.Serial),"Serial / IMEI is required.");
+        Require(p.Serial==""||p.Stock==0||p.Stock==1000,"Enter 0 or 1 for a serialised item.");
+    }
     public void Save(Item p, bool edit = false)
     {
+        if(!edit)ValidateNew(p);
         Require(p.BulkQty >= 0 && p.BulkRate >= 0 && (p.BulkQty == 0 || p.BulkRate > 0) && p.PacksPerBox > 0 && p.PackSize > 0 && Manager && p.Name != "" && p.Sku != "" && p.Rate >= 0 && p.Cost >= 0 && p.Tax >= 0 && p.Tax <= 10000 && p.Stock >= 0 && p.Minimum >= 0, "Check permission, product and amounts.");
         if (p.Expiry != "") DateTime.ParseExact(p.Expiry, "yyyy-MM-dd", CultureInfo.InvariantCulture);
         Require(p.Serial == "" || p.Stock == 0 || p.Stock == 1000, "One unit per serial.");
@@ -118,6 +161,7 @@ public sealed partial class Store : IDisposable
             if (edit)
             {
                 var old = Find(p.Sku); if (old.Rate != p.Rate) Audit("Rate " + p.Sku + " " + old.Rate + " to " + p.Rate);
+                Require(old.Kind==p.Kind||old.Kind==""&&Business.For(p.Kind)==Legacy,"Product type is fixed.");
                 Require(old.Serial == p.Serial && old.Batch == p.Batch && old.Unit == p.Unit, "Create another SKU for a different serial, batch or base unit.");
                 if (old.Stock > 0) Require(old.Cost == p.Cost, "Cost is fixed while stock remains. Use another lot.");
             }
@@ -128,14 +172,14 @@ public sealed partial class Store : IDisposable
         });
     }
     void Move(string sku, long q, string why) => Exec("insert into moves(sku,qty,reason) values(@0,@1,@2)", sku, q, why);
-    void Journal(string id, string party, string dr, string cr, long amount)
+    void Journal(string id, string party, string dr, string cr, long amount, string? day=null)
     {
-        if (amount != 0) Exec("insert into journal values(@0,@1,@2,@3,@5,@6),(@0,@1,@2,@4,-@5,@6)", Today, id, party, dr, cr, amount, User);
+        if (amount != 0) Atomic(()=>Exec("insert into journal values(@0,@1,@2,@3,@5,@6),(@0,@1,@2,@4,-@5,@6)", day??Today, id, party, dr, cr, amount, User));
     }
     public void Draft(Basket b, string state = "Active")
     {
         Require(User != "", "Login required.");
-        if (One("select id from sales where id=@0", b.Id) == "") Exec("insert or replace into drafts values(@0,@1,@2)", b.Id, state, Pack(b));
+        if (One("select id from sales where id=@0", b.Id) == "") Exec("insert into drafts values(@0,@1,@2) on conflict(id) do update set state=excluded.state,data=excluded.data", b.Id, state, Pack(b));
     }
     public Basket? Resume(string id = "")
     {
@@ -156,7 +200,8 @@ public sealed partial class Store : IDisposable
             Require(b.Method == "Cash" || b.Method == "UPI" || b.Method == "Card", "Select payment.");
             Require(b.Upi >= 0 && b.Credit >= 0 && b.Upi <= b.Total && b.Credit <= b.Total - b.Upi && b.Received >= 0 && b.Change >= 0 && (b.Method == "Cash" || b.Received == 0), "Check tender amounts.");
             if (b.ExchangeOf != "") Require(One("select sale from refunds where sale=@0", b.ExchangeOf) != "", "Exchange requires a posted return.");
-            if (b.Credit > 0) Require(Manager && One("select name from parties where kind='Customer' and name=@0 and cap>=@1+(select coalesce(sum(value),0) from journal where party=@0 and account='Receivable')", b.Customer, b.Credit) != "", "Credit not authorized or over limit.");
+            Require(b.PaidNow<0 || b.PaidNow<=b.Total && b.PaidNow>=b.Upi,"Bill changed. Review the payment amounts.");
+            CheckCredit(b);
             var month = int.TryParse(Get("month"), out var m) ? m : 4;
             var year = DateTime.Today.Year - (DateTime.Today.Month < month ? 1 : 0);
             var key = "sequence" + year; long.TryParse(Get(key), out var seq); Set(key, (++seq).ToString());

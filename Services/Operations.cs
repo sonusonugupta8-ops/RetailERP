@@ -38,6 +38,12 @@ public sealed partial class Store
             var r = Rows(reverse ? @"select party,sku,cost,r.qty-returned,r.invoice from receipts r join orders o on o.id=r.po where r.id=@0" :
             "select party,sku,cost,qty-received,'' from orders where id=@0", id).Single();
             var p = Find(r[1]); Require(p.Cost == long.Parse(r[2]), "Lot cost has changed."); Require(qty <= long.Parse(r[3]), "Quantity exceeds balance.");
+            var day=Today;
+            if (!reverse && HasTerms())
+            {
+                var invoiceDay=One("select day from purchase_terms where po=@0",id);
+                if(invoiceDay!="")day=invoiceDay;
+            }
             if (reverse)
             {
                 Exec("update receipts set returned=returned+@1 where id=@0", id, qty); qty = -qty; invoice = r[4];
@@ -46,10 +52,10 @@ public sealed partial class Store
             {
                 Require(p.Serial == "" || (qty == 1000 && One("select sku from moves where sku=@0 and qty>0", p.Sku) == ""), "Duplicate serial.");
                 Exec("update orders set received=received+@1 where id=@0", id, qty);
-                Exec("insert into receipts(po,qty,invoice,day) values(@0,@1,@2,@3)", id, qty, invoice, Today);
+                Exec("insert into receipts(po,qty,invoice,day) values(@0,@1,@2,@3)", id, qty, invoice, day);
             }
             Exec("update items set stock=stock+@1 where sku=@0", p.Sku, qty);
-            Move(p.Sku, qty, invoice); Journal(invoice, r[0], "Stock", "Payable", Round(qty * (decimal)long.Parse(r[2]) / 1000)); Audit("Receipt " + invoice + " " + qty);
+            Move(p.Sku, qty, invoice); PostReceipt(id,reverse,qty,invoice,r[0],long.Parse(r[2]),day); Audit("Receipt " + invoice + " " + qty);
         });
     }
     public long VoidSale(string id)
@@ -76,7 +82,7 @@ public sealed partial class Store
             Require(qty <= l.Qty - prev, "Return exceeds sold quantity.");
             long Share(long n) => Round((prev + qty) * (decimal)n / l.Qty) - Round(prev * (decimal)n / l.Qty);
             amount = Share(l.Total); var cost = Share(l.Cost); var tax = Share(l.Tax);
-            var quarantine = l.Product.Kind.StartsWith("Pharm", StringComparison.OrdinalIgnoreCase) || Get("profile").StartsWith("Pharm", StringComparison.OrdinalIgnoreCase);
+            var quarantine = Business.For(l.Product.Kind, Legacy) == Business.Pharmacy;
             Exec("insert into refunds(sale,sku,qty,total,tax,cost,quarantine,day) values(@0,@1,@2,@3,@4,@5,@6,@7)", id, sku, qty, amount, tax, cost, quarantine ? qty : 0, Today);
             if (!quarantine) { Exec("update items set stock=stock+@1 where sku=@0", sku, qty); Move(sku, qty, "Return " + b.Number); }
             var due = b.Credit == 0 ? 0 : Math.Min(amount, Outstanding(b.Customer, false).Where(x => x.Reference == b.Number).Sum(x => x.Due));

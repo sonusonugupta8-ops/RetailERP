@@ -34,7 +34,7 @@ public sealed partial class Store
         var row = Rows("select data,r.day,r.sku,r.qty,r.total,r.tax from refunds r join sales s on s.id=r.sale where r.id=@0", id).Single();
         var b = Read<Basket>(row[0]); var p = b.Lines.Single(l => l.Product.Sku == row[2]).Product;
         long tax = long.Parse(row[5]);
-        return b.Shop + "\nCredit note CN-" + id + "   " + row[1] + "\nOriginal " + b.Number + "   " + b.Date + "\n" + b.Customer + "\n" + p + "  HSN " + p.Hsn + "\nUnits " + long.Parse(row[3]) / 1000m + "\n" +
+        return b.Shop + "\nCredit note CN-" + id + "   " + IndianDates.Display(row[1]) + "\nOriginal " + b.Number + "   " + b.Date + "\n" + b.Customer + "\n" + p + "  HSN " + p.Hsn + "\nUnits " + long.Parse(row[3]) / 1000m + "\n" +
         (b.Interstate ? "IGST " + Money(tax) : "CGST " + Money(tax / 2) + "   SGST " + Money(tax - tax / 2)) + "\nTotal credit " + Money(long.Parse(row[4]));
     }
 }

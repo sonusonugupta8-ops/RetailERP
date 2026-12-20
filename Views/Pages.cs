@@ -1,4 +1,6 @@
 using Avalonia.Controls;
+using Avalonia.Input;
+using Avalonia.Threading;
 using Avalonia.Styling;
 using RetailERP.Models;
 using RetailERP.Services;
@@ -18,37 +20,107 @@ public partial class MainWindow
             rows.Children.Clear();
             foreach (var p in db.Search(V(q), page, true, filter.SelectedIndex))
             {
-                var name = B((p.Inactive ? "Inactive • " : "") + p.Sku + "    " + p, () => Product(p)); name.HorizontalContentAlignment = Avalonia.Layout.HorizontalAlignment.Left; name.Height = 46;
+                var name = B((p.Inactive ? "Inactive • " : "") + p.Sku + "    " + Describe(p), () => Product(p)); name.HorizontalContentAlignment = Avalonia.Layout.HorizontalAlignment.Left; name.Height = 46;
                 rows.Children.Add(Row("*,100,105,66", name, T(N(p.Stock, 1000) + " " + p.Unit), T(Money(p.Rate)), B("Stock", () => Stock(p))));
             }
             if (rows.Children.Count == 0) rows.Children.Add(T("No products on this page."));
         }
         q.TextChanged += (_, _) => Guard(() => { page = 0; Load(); });
         filter.SelectionChanged += (_, _) => Guard(() => { page = 0; Load(); });
-        Page.Content = Down("Auto,Auto,*,Auto", Row("*,Auto,Auto,Auto", q, filter, B("CSV", Import), B("＋ Product", () => Product(null), true)), Row("*,100,105,66", T("Product and variant", 16, true), T("Available", 16, true), T("Rate", 16, true), T("")), new ScrollViewer { Content = rows }, Row("*,*", B("Previous", () => { page = Math.Max(0, page - 1); Load(); }), B("Next", () => { page++; Load(); }))); Load();
+        Page.Content = Down("Auto,Auto,*,Auto", Row("*,Auto,Auto,Auto", q, filter, B("CSV", Import), B("＋ " + profile.Product, () => Product(null), true)), Row("*,100,105,66", T(profile.Product + " • " + profile.Column, 16, true), T("Available", 16, true), T("Rate", 16, true), T("")), new ScrollViewer { Content = rows }, Row("*,*", B("Previous", () => { page = Math.Max(0, page - 1); Load(); }), B("Next", () => { page++; Load(); }))); Load();
     }
+    static readonly string[] ProductLabels = new[] { "SKU • unique per lot / variant", "Barcode", "Product name", "Type", "Size / shade / style", "Unit", "Batch", "Expiry DD-MM-YYYY", "Serial / IMEI", "HSN", "GST %", "Rate ₹", "Cost ₹", "MRP ₹", "Opening stock", "Low stock threshold", "Brand, rack and other details", "Base units per pack / strip", "Category", "Brand", "Manufacturer", "Composition / strength", "Rack", "Colour / fabric", "Warranty", "Bulk threshold (base units)", "Bulk rate ₹", "Lot group ID", "Packs per box" };
     void Product(Item? existing)
     {
-        var p = existing ?? new Item();
-        var labels = new[] { "SKU • unique per lot / variant", "Barcode", "Product name", "Type", "Size / shade / style", "Unit", "Batch", "Expiry yyyy-MM-dd", "Serial / IMEI", "HSN", "GST %", "Rate ₹", "Cost ₹", "MRP ₹", "Opening stock", "Low stock threshold", "Brand, rack and other details", "Base units per pack / strip", "Category", "Brand", "Manufacturer", "Composition / strength", "Rack", "Colour / fabric", "Warranty", "Bulk threshold (base units)", "Bulk rate ₹", "Lot group ID", "Packs per box" };
-        var values = new[] { p.Sku, p.Code, p.Name, p.Kind, p.Variant, p.Unit, p.Batch, p.Expiry, p.Serial, p.Hsn, N(p.Tax), N(p.Rate), N(p.Cost), N(p.Mrp), N(p.Stock, 1000), N(p.Minimum, 1000), p.Details, p.PackSize.ToString(), p.Category, p.Brand, p.Manufacturer, p.Composition, p.Rack, p.Color, p.Warranty, N(p.BulkQty, 1000), N(p.BulkRate), p.LotGroup, p.PacksPerBox.ToString() };
+        var p = existing ?? new Item { Kind = DefaultType.Name, Unit = DefaultType.Unit };
+        var labels = ProductLabels;
+        var values = new[] { p.Sku, p.Code, p.Name, p.Kind, p.Variant, p.Unit, p.Batch, IndianDates.Display(p.Expiry), p.Serial, p.Hsn, N(p.Tax), N(p.Rate), N(p.Cost), N(p.Mrp), N(p.Stock, 1000), N(p.Minimum, 1000), p.Details, p.PackSize.ToString(), p.Category, p.Brand, p.Manufacturer, p.Composition, p.Rack, p.Color, p.Warranty, N(p.BulkQty, 1000), N(p.BulkRate), p.LotGroup, p.PacksPerBox.ToString() };
         var fields = values.Select((v, i) => Box(labels[i], v)).ToArray();
-        if (existing != null) fields[0].IsReadOnly = fields[8].IsReadOnly = fields[14].IsReadOnly = true;
+        if (existing == null)
+        {
+            fields[14].Text = fields[12].Text = fields[5].Text = "";
+        }
+        else
+        {
+            foreach(var i in new[]{0,5,6,8,14})fields[i].IsReadOnly=true;
+            fields[12].IsReadOnly=p.Stock>0;
+        }
         var incl = new CheckBox { Content = "Rate includes GST", IsChecked = p.Inclusive }; var active = new CheckBox { Content = "Active", IsChecked = !p.Inactive };
         var photo = Box("Photo file path • blank keeps existing");
         var remove = new CheckBox { Content = "Remove picture" };
-        var box = Stack(incl, active, photo, remove); for (int j = 0; j < fields.Length; j++) box.Children.Add(Row("*,*", T(labels[j]), fields[j]));
+        var initial = existing == null ? DefaultType : TypeOf(p);
+        var selector = new ComboBox { ItemsSource = Business.Types, SelectedItem = initial == Business.Mixed ? Business.General : initial };
+        bool fixedType = existing != null || profile != Business.Mixed;
+        var box = Stack(Row("*,*", T("Product type", 16, true), fixedType ? T(initial.Name+" (locked)") : selector)); box.Margin = new Avalonia.Thickness(0, 0, 12, 0);
+        var captions = labels.Select(x => T(x)).ToArray();
+        var controls = fields.Select((field, i) => Row("*,*", captions[i], i == 7 ? DateField(field) : field)).ToArray();
+        var extra = Stack();
+        foreach (int i in new[] { 2, 0, 5, 14, 12, 6, 8, 1, 4, 23, 7, 24, 20, 21, 22, 27, 18, 19, 17, 28, 15, 11, 13, 25, 26, 9, 10, 16 }) { if (i == 18) box.Children.Add(extra); box.Children.Add(controls[i]); }
+        box.Children.Add(Stack(incl, active, photo, remove));
+        var attributes = p.Attributes.ToDictionary(x => x.Name, x => Box(x.Name, x.Value), StringComparer.OrdinalIgnoreCase);
+        var previous = initial;
+        var pending = new System.Collections.Generic.Dictionary<Business, string[]>();
+        var customRows = new System.Collections.Generic.Dictionary<string, Grid>(StringComparer.OrdinalIgnoreCase);
+        void Update()
+        {
+            var type = (Business)selector.SelectedItem!;
+            if (existing == null && previous != type)
+            {
+                pending[previous] = fields.Select(V).ToArray();
+                var restored = pending.TryGetValue(type, out var remembered);
+                foreach (var i in optional) fields[i].Text = restored ? remembered![i] : values[i];
+                foreach(var i in new[]{5,14,12})fields[i].Text=restored?remembered![i]:"";
+            }
+            fields[3].Text = existing != null && type == initial && p.Kind != "" ? p.Kind : type.Name;
+            previous = type;
+            var visible = db.Visible(type);
+            foreach (var i in optional) controls[i].IsVisible = visible.Contains(i);
+            for (int i = 0; i < fields.Length; i++)
+            {
+                captions[i].Text = LabelFor(type, i);
+                fields[i].Watermark = LabelFor(type, i);
+            }
+            if (existing != null) captions[14].Text = "On hand • use Stock to adjust";
+            else {
+                foreach(var i in new[]{0,2,5,6,8,12,14})captions[i].Text+=" *";
+                fields[5].Watermark="e.g. "+type.Unit;
+                fields[14].Watermark="Enter quantity or 0";
+                fields[12].Watermark="Cost per unit or 0";
+            }
+            extra.Children.Clear();
+            foreach (var name in db.Fields(type))
+            {
+                if (!attributes.TryGetValue(name, out var value)) attributes[name] = value = Box(name);
+                if (!customRows.TryGetValue(name, out var row)) customRows[name] = row = Row("*,*", T(name), value);
+                extra.Children.Add(row);
+            }
+        }
+        selector.SelectionChanged += (_, _) => Guard(Update); Update();
         string F(int i) => V(fields[i]);
         Dialog(existing == null ? "Add product" : "Edit product", () => { }, "Save", () =>
         {
+            if(existing==null){
+                foreach(var i in new[]{2,0,5,14,12,6,8}){
+                    if(controls[i].IsVisible&&F(i)==""){
+                        fields[i].Focus();fields[i].BringIntoView();
+                        throw new InvalidOperationException(LabelFor(previous,i)+" is required.");
+                    }
+                }
+            }
             var image = remove.IsChecked == true ? "" : V(photo) == "" ? null : Thumbnail(V(photo));
-            db.Save(new Item { Sku = F(0), Code = F(1), Name = F(2), Kind = F(3), Variant = F(4), Unit = F(5), Batch = F(6), Expiry = F(7), Serial = F(8), Hsn = F(9), Tax = Parse(F(10)), Rate = Parse(F(11)), Cost = Parse(F(12)), Mrp = Parse(F(13)), Stock = Parse(F(14), 1000), Minimum = Parse(F(15), 1000), Details = F(16), PackSize = Parse(F(17), 1), Category = F(18), Brand = F(19), Manufacturer = F(20), Composition = F(21), Rack = F(22), Color = F(23), Warranty = F(24), BulkQty = Parse(F(25), 1000), BulkRate = Parse(F(26)), LotGroup = F(27), PacksPerBox = Parse(F(28), 1), Inclusive = incl.IsChecked == true, Inactive = active.IsChecked != true }, existing != null); if (image != null) db.Set("photo-" + F(0), image); Go(tab);
+            var product = new Item { Attributes = attributes.Where(x => V(x.Value) != "" && (existing != null || extra.Children.Contains(customRows[x.Key]))).Select(x => new AttributeValue { Name = x.Key, Value = V(x.Value) }).ToList(), Sku = F(0), Code = F(1), Name = F(2), Kind = F(3), Variant = F(4), Unit = F(5), Batch = F(6), Expiry = IndianDates.Store(F(7)), Serial = F(8), Hsn = F(9), Tax = Parse(F(10)), Rate = Parse(F(11)), Cost = Parse(F(12)), Mrp = Parse(F(13)), Stock = Parse(F(14), 1000), Minimum = Parse(F(15), 1000), Details = F(16), PackSize = Parse(F(17), 1), Category = F(18), Brand = F(19), Manufacturer = F(20), Composition = F(21), Rack = F(22), Color = F(23), Warranty = F(24), BulkQty = Parse(F(25), 1000), BulkRate = Parse(F(26)), LotGroup = F(27), PacksPerBox = Parse(F(28), 1), Inclusive = incl.IsChecked == true, Inactive = active.IsChecked != true };
+            if(existing==null)db.ValidateNew(product);
+            ConfirmChange(existing == null ? "Add product to inventory?" : "Save product changes?",
+                Describe(product) + "\nSKU " + product.Sku + "\nStock " + N(product.Stock, 1000) + " " + product.Unit + "\nSelling price " + Money(product.Rate),
+                () => { db.Save(product, existing != null); if (image != null) db.Set("photo-" + product.Sku, image); Go(tab); });
         }, box);
     }
     void Parties(bool choose, bool supplier = false)
     {
         var kind = supplier ? "Supplier" : "Customer"; var q = Box("Name or phone"); var rows = Stack();
-        void Pick(string name) { Cart.Customer = name; RefreshCart(); }
+        var selection = new SearchSelection();
+        var results = new ScrollViewer { Content = rows, MaxHeight = 315 };
+        void Pick(string name) { Cart.SelectCustomer(name); RefreshCart(); }
         void Add()
         {
             var name = Box("Name"); var phone = Box("Phone"); var limit = Box("Limit", "0");
@@ -56,21 +128,41 @@ public partial class MainWindow
         }
         void Load()
         {
-            rows.Children.Clear(); if (choose) rows.Children.Add(B("Walk-in customer", () => Pick("")));
-            foreach (var r in db.Rows("select name,phone from parties where kind=@0 and (name like @1 or phone like @1) limit 50", kind, V(q) + "%"))
-                rows.Children.Add(B(r[0] + "   " + r[1], () => { if (choose) Pick(r[0]); else Ledger(r[0], supplier); }));
+            selection.Clear();
+            rows.Children.Clear();
+            results.Offset = default;
+            if (choose && V(q) == "") rows.Children.Add(selection.Add(B("Walk-in customer", () => Pick(""))));
+            foreach (var r in db.Rows("select name,phone from parties where kind=@0 and (name like @1 or phone like @1) order by name collate nocase limit 50", kind, V(q) + "%"))
+                rows.Children.Add(selection.Add(B(r[0] + "   " + r[1], () => { if (choose) Pick(r[0]); else Ledger(r[0], supplier); })));
+            if (choose || V(q) != "") selection.Highlight(0);
             if (rows.Children.Count == 0) rows.Children.Add(T("No matching records."));
         }
-        q.TextChanged += (_, _) => Guard(Load); Load();
+        q.PropertyChanged += (_, e) => { if (e.Property == TextBox.TextProperty) Guard(Load); };
+        Load();
+        SearchKeys(q, key =>
+        {
+            if (key == Key.Enter) selection.Accept();
+            else if (key == Key.Escape) q.Text = "";
+            else selection.Move(key);
+        });
         var top = Row("*,Auto", q, B("＋ " + kind, Add, true));
-        if (choose) Dialog("Select customer", () => { }, null, null, top, rows);
-        else Page.Content = Down("Auto,*", supplier ? Stack(B("‹ Purchases", () => Go(3)), top) : top, new ScrollViewer { Content = rows });
+        if (choose)
+        {
+            Dialog("Select customer", () => { if (tab == 1) FocusSearch(); }, null, null,
+                top, T("↑ ↓  Move     Enter  Select     Esc  Cancel", 14), results);
+            Dispatcher.UIThread.Post(() => { if (q.IsEffectivelyVisible) q.Focus(); });
+        }
+        else
+        {
+            results.MaxHeight = double.PositiveInfinity;
+            Page.Content = Down("Auto,*", supplier ? Stack(B("‹ Purchases", () => Go(3)), top) : top, results);
+        }
     }
     void Overview(DateTime? selected = null)
     {
         var date = selected ?? DateTime.Today; var iso = date.ToString("yyyy-MM-dd");
         var day = Box("dd-MM-yyyy", date.ToString("dd-MM-yyyy"));
-        var box = Stack(Row("*,Auto,Auto,180", day, B("Show date", () => Overview(DateTime.ParseExact(V(day), "dd-MM-yyyy", System.Globalization.CultureInfo.InvariantCulture))), B("Today", () => Overview()), B("＋ New sale", () => Go(1), true)));
+        var box = Stack(Row("*,Auto,Auto,180", DateField(day), B("Show date", () => Overview(IndianDates.Parse(V(day)))), B("Today", () => Overview()), B("＋ New sale", () => Go(1), true)));
         Button Card(string title, string value, Action action)
         {
             var b = B("", action); b.Height = 96; b.HorizontalContentAlignment = Avalonia.Layout.HorizontalAlignment.Left;
@@ -87,25 +179,27 @@ public partial class MainWindow
         var days = Enumerable.Range(0, 7).Select(x => date.AddDays(x - 6)).ToArray();
         var totals = days.Select(day => long.Parse(db.One("select coalesce(sum(total),0) from sales where day=@0", day.ToString("yyyy-MM-dd")))).ToArray();
         box.Children.Add(Row("*,*,*,*,*,*,*", days.Select((day, i) => Stack(T(day.ToString("ddd")), new ProgressBar { Minimum = 0, Maximum = Math.Max(1, totals.Max()), Value = totals[i], Height = 6 }, T(Money(totals[i]), 14, true))).ToArray()));
-        box.Children.Add(T("Expiry within 60 days or overdue", 18, true));
-        foreach (var r in db.Rows("select name,expiry from items where stock>0 and expiry<>'' and expiry<=date('now','+60 days') order by expiry limit 15")) box.Children.Add(T(string.Join("    ", r)));
+        box.Children.Add(Row("*,*", B(profile.Name + " • Stock by type", ProfileStock), B("Sales by product type", () => Detail(13))));
+        if (db.One("select sku from items where stock>0 and expiry<>'' limit 1") != "" || profile.Optional.Contains(7))
+            box.Children.Add(T("Expiry within 60 days or overdue", 18, true));
+        foreach (var r in db.Rows("select name,expiry from items where stock>0 and expiry<>'' and expiry<=date('now','+60 days') order by expiry limit 15")) box.Children.Add(T(r[0] + "    " + IndianDates.Display(r[1])));
         box.Children.Add(T("Recent invoices", 18, true)); History(box, "", iso); if (db.One("select id from sales limit 1") == "") box.Children.Add(T("Completed sales will appear here.")); Page.Content = new ScrollViewer { Content = box };
     }
     void History(StackPanel panel, string query = "", string date = "")
     {
         foreach (var r in db.Rows("select num,day,total,id from sales where (num like @0 or party like @0) and (@1='' or day=@1) order by rowid desc limit 50", "%" + query + "%", date))
-            panel.Children.Add(B(r[0] + "     " + r[1] + "      " + Money(long.Parse(r[2])), () => Preview(Read<Basket>(db.One("select data from sales where id=@0", r[3])))));
+            panel.Children.Add(B(r[0] + "     " + IndianDates.Display(r[1]) + "      " + Money(long.Parse(r[2])), () => Preview(Read<Basket>(db.One("select data from sales where id=@0", r[3])))));
     }
     void Reports()
     {
         var q = Box("Invoice or customer"); var panel = Stack(); History(panel);
         q.TextChanged += (_, _) => Guard(() => { panel.Children.Clear(); History(panel, V(q)); });
-        Page.Content = Down("Auto,Auto,*", Row("*,*", B("Accounts and expenses", Accounts), B("Reconcile postings", () => { string result = ""; Work(() => result = db.Reconcile(), () => Dialog("Reconciliation", () => { }, null, null, T(result))); })), q, new ScrollViewer { Content = panel });
+        Page.Content = Down("Auto,Auto,*", Row("*,*", Stack(B("Accounts and expenses", Accounts), B(profile.Name + " • Stock by type", ProfileStock)), B("Reconcile postings", () => { string result = ""; Work(() => result = db.Reconcile(), () => Dialog("Reconciliation", () => { }, null, null, T(result))); })), q, new ScrollViewer { Content = panel });
     }
     void Settings()
     {
         void Flag(string key, bool current) { db.Set(key, current ? "0" : "1"); EnterShop(); }
-        var box = Stack(T(db.Get("shop") + "   •   " + db.Get("profile"), 18, true), B("Toggle compact rows", () => Flag("compact", compact)), B("Toggle dark theme", () => Flag("dark", RequestedThemeVariant == ThemeVariant.Dark)), B("Sign out", Start));
+        var box = Stack(T(db.Get("shop") + "   •   " + db.Get("profile"), 18, true), B("Toggle compact rows", () => Flag("compact", compact)), B("Toggle dark theme", () => Flag("dark", RequestedThemeVariant == ThemeVariant.Dark)), B("Sign out / switch shop", Start));
         box.Children.Add(T("Start screen", 17, true)); box.Children.Add(Row("*,*", B("Overview", () => { db.Set("start-" + db.User, "Overview"); Go(6); }), B("Billing", () => { db.Set("start-" + db.User, "Billing"); Go(6); })));
         if (demo) box.Children.Add(B("Load sample sale", () => { if (Cart.Lines.Count > 0) db.Draft(Cart, "Held"); Cart = db.Demo(); Go(1); }));
         box.Children.Add(B("Keyboard shortcuts", Keyboard)); Admin(box); Page.Content = new ScrollViewer { Content = box };

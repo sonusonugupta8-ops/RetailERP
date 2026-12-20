@@ -1,5 +1,6 @@
 using System;
 using System.IO;
+using System.Linq;
 using RetailERP.Models;
 using RetailERP.Services;
 using static RetailERP.Models.Basket;
@@ -9,7 +10,7 @@ void Check(bool ok) => Require(ok, "Assertion failed");
 void Reject(Action a) { try { a(); } catch (InvalidOperationException) { return; } throw new Exception("Accepted invalid operation"); }
 using (var s = new Store(path))
 {
-    s.Create("Test", "DEMO", "General", "", "Demo", "test-only"); s.Login("Demo", "test-only");
+    s.Create("Test", "DEMO", Business.Mixed.Name, "", "Demo", "test-only"); s.Login("Demo", "test-only");
     Check(s.Search().Count == 0);
     var b = s.Demo(); b.Calculate(); Check(b.Lines.Count == 3 && b.Gross == 220000 && b.Total == 210000);
     s.Draft(b, "Held"); Check(s.Resume() == null && s.Find("101").Stock == 50000); s.Draft(s.Resume(b.Id));
@@ -66,7 +67,7 @@ using (var s = new Store(path))
 Console.WriteLine("Recovery passed");
 using (var s = new Store(path))
 {
-    s.Login("Demo", "test-only"); var p = new Item { Sku = "Tab", Name = "Sample tablets", Kind = "Pharmacy", PackSize = 10, Stock = 20000, Rate = 100 };
+    s.Login("Demo", "test-only"); var p = new Item { Sku = "Tab", Name = "Sample tablets", Kind = "Pharmacy", Batch="TEST", PackSize = 10, Stock = 20000, Rate = 100 };
     s.Save(p); Check(s.Search("Sample").Count == 1);
     var b = new Basket(); b.AddPack(p, 1); b.Add(p, 3000); s.Post(b);
     Check(s.Find("Tab").Stock == 7000); s.Refund(b.Id, p.Sku, 1000); Check(s.Find("Tab").Stock == 7000);
@@ -146,9 +147,109 @@ using (var s = new Store(path))
     Check(s.CreditNote(1).Contains("CN-1")); Require(s.Reconcile() == "Balanced", s.Reconcile());
     for (int i = 1; i <= 3; i++) s.Daily(dir, 2, new DateTime(2026, 2, i));
     Check(Directory.GetFiles(dir, "daily-*.db").Length == 2);
-    s.Configure("Changed", "General", "", "T", "");
+    s.Configure("Changed", Business.Mixed.Name, "", "T", "");
 }
 Store.RestoreShop(snapshot, path, "Demo", "test-only", "Demo", "test-only", safety);
 Check(Store.Inspect(path) == "Test" && Store.Inspect(safety) == "Changed");
 Console.WriteLine("Pricing, credit note, daily retention, existing database restore passed");
+var mixed = Path.Combine(dir, "mixed.db");
+string orderId;
+using (var s = new Store(mixed))
+{
+    s.Create("Mixed", "MX", Business.Mixed.Name, "", "Owner", "test-only"); s.Login("Owner", "test-only");
+    s.Save(new Item { Sku = "legacy", Name = "Existing", Stock = 3000, Rate = 100 });
+    Reject(()=>s.Configure("Mixed", "Pharmacy", "", "MX", ""));
+    Check(s.Profile==Business.Mixed);
+    Check(s.Legacy == Business.Mixed && s.ProfileRows(Business.Mixed, 0).Count == 1);
+    s.ConfigureFields(Business.Custom, "Finish\nSeason", new[] { 4, 23 });
+    var cart = new Basket();
+    foreach (var t in Business.Types)
+    {
+        var p = new Item { Sku = t.Name, Name = "Sample", Kind = t.Name, Unit = t.Unit, Batch=t.Optional.Contains(6)?"Lot":"",Serial=t==Business.Electronics?"IMEI-1":"", Stock = t==Business.Electronics?1000:2000, Rate = 100 };
+        if (t == Business.Custom) p.Attributes.Add(new AttributeValue { Name = "Season", Value = "Summer" });
+        s.Save(p); Check(s.ProfileRows(t, 0).Count > 0); cart.Add(s.Find(t.Name));
+    }
+    s.Draft(cart); orderId = cart.Id;
+}
+using (var s = new Store(mixed))
+{
+    s.Login("Owner", "test-only");
+    Check(s.Fields(Business.Custom).Length == 2 && s.Visible(Business.Custom).Length == 2);
+    var sold = s.Post(s.Resume(orderId)); Check(sold.Total == 1000 && sold.Receipt().Contains("Summer"));
+    s.ConfigureFields(Business.Custom, "", Array.Empty<int>()); s.Configure("Mixed", Business.Mixed.Name, "", "MX", "");
+    Reject(()=>s.Configure("Mixed", "Clothing", "", "MX", ""));
+    Check(s.Find("Custom business").Extra().Contains("Summer"));
+    s.Refund(orderId, "Cosmetics", 1000); s.Refund(orderId, "Pharmacy", 1000);
+    Check(s.Find("Cosmetics").Stock == 2000 && s.Find("Pharmacy").Stock == 1000);
+    var report = s.SalesByType(Store.Today, Store.Today, 0);
+    Check(report.Length == 12 && Array.Exists(report, x => x.Contains("Summer")));
+    s.AddUser("clerk", "test-only", "Cashier"); s.Login("clerk", "test-only");
+    Reject(() => s.ConfigureFields(Business.General, "Test", new[] { 4 }));
+}
+Console.WriteLine("All product types, mixed sale, legacy fallback, quarantine and custom fields passed");
+Check(IndianDates.Display("2026-12-19") == "19-12-2026");
+Check(IndianDates.Store("29-02-2028") == "2028-02-29");
+Check(IndianDates.Timestamp("2026-12-19 20:00:00") == "20-12-2026 01:30 AM IST");
+try { IndianDates.Store("31-02-2026"); throw new Exception("Invalid date accepted"); } catch (FormatException) { }
+Console.WriteLine("Indian dates, leap year and IST rollover passed");
+using(var shop=new Store(Path.Combine(dir,"pharmacy.db"))){
+    shop.Create("Store","INV","Pharmacy","","Owner","test-only");shop.Login("Owner","test-only");
+    Reject(()=>shop.Save(new Item{Sku="x",Name="Wrong",Kind="Clothing"}));
+    Reject(()=>shop.Save(new Item{Sku="x",Name="No batch",Unit="Tablet"}));
+    Reject(()=>shop.Save(new Item{Sku="x",Name="Bad unit",Batch="A",Unit="50"}));
+    shop.Save(new Item{Sku="x",Name="Existing",Batch="A",Unit="Tablet",Stock=50000});
+    Check(shop.Find("x").Stock==50000&&shop.ProfileRows(Business.Pharmacy,0).Count==1);
+}
+Console.WriteLine("Locked shop, required batch and unit passed");
+using(var shop=new Store(Path.Combine(dir,"purchase.db"))){
+    shop.Create("Shop","INV","Pharmacy","","Owner","test-only");shop.Login("Owner","test-only");
+    shop.Party("Abhay","9123456789","Supplier",0);
+    shop.Save(new Item{Sku="x",Code="0123",Name="Test tablet",Batch="A",Expiry="2099-01-01",Unit="tablet",PackSize=10,PacksPerBox=5,Cost=900});
+    var p=shop.PurchaseProducts("0123").Single();
+    Check(shop.Suppliers("345").Single()=="Abhay"&&shop.PurchaseProducts("tablet").Single().Sku=="x");
+    var l=new PurchaseLine{Product=p,Quantity=2000,Factor=10,Price=10000,Discount=1000,Gst=500,Batch="A",Expiry=p.Expiry};
+    Check(l.Total==19950);
+    Reject(()=>shop.Purchase("Abhay",new[]{l},"","",1));
+    Reject(()=>shop.Purchase("Abhay",new[]{l},"X",Store.Today,19951));
+    Reject(()=>shop.Purchase("Abhay",new[]{l,new PurchaseLine{Product=p,Quantity=1000,Batch="B",Expiry="2001-01-01"}},"X",Store.Today,0));
+    Check(shop.Find("x").Stock==0);
+    shop.Purchase("Abhay",new[]{l},"X","2025-04-01",5000);
+    Reject(()=>shop.Purchase("Abhay",new[]{l},"X",Store.Today,0));
+    Check(shop.Find("x").Stock==20000&&shop.Find("x").Cost==900&&shop.Outstanding("Abhay",true).Sum(x=>x.Due)==14950);
+    Check(shop.Outstanding("Abhay",true).All(x=>x.Day=="2025-04-01"));
+    shop.Receive(1,10000,"X",true);
+    Check(shop.Outstanding("Abhay",true).Sum(x=>x.Due)==4975);
+    l.Batch="B";l.Price=10003;
+    shop.Purchase("Abhay",new[]{l},"","",0);
+    var lot=shop.PurchaseProducts("tablet").Single(x=>x.Batch=="B");
+    Check(lot.Stock==0&&shop.Find("x").Stock==10000);
+    shop.Receive(2,7000,"Y");shop.Receive(2,13000,"Z");
+    Check(shop.Outstanding("Abhay",true).Sum(x=>x.Due)==4975+l.Total);
+    shop.Receive(2,7000,"Y",true);shop.Receive(3,13000,"Z",true);
+    Check(shop.Outstanding("Abhay",true).Sum(x=>x.Due)==4975&&shop.Reconcile()=="Balanced");
+    Console.WriteLine("Purchase search, packs, GST, payment, new batch, split receipts and returns passed");
+}
+using(var s=new Store(Path.Combine(dir,"tenders.db"))){
+    s.Create("Credit shop","INV","General","","Owner","test-only");s.Login("Owner","test-only");
+    s.Party("Sahil","","Customer",100000);
+    s.Save(new Item{Sku="C",Name="Item",Stock=100000,Rate=4000,Tax=500});
+    var b=new Basket();b.Add(s.Find("C"));b.SelectCustomer("Sahil");b.PaidNow=0;b.Calculate();
+    Check(b.Credit==4200 && s.CustomerCredit("Sahil").Available==100000);
+    s.Post(b);
+    Check(s.CustomerCredit("Sahil")== (100000L,4200L,95800L));
+    var split=new Basket{Customer="Sahil",PaidNow=2000,Received=1200,Upi=800};
+    split.Add(s.Find("C"));split.Calculate();Check(split.Credit==2200&&split.Change==0);
+    s.Draft(split);split=s.Resume(split.Id);
+    split.Lines[0].Qty=2000;split.Calculate();Check(split.Credit==6400);
+    split.Lines[0].Qty=1000;s.Post(split);
+    Check(s.CustomerCredit("Sahil").Outstanding==6400);
+    var over=new Basket{Customer="Sahil",PaidNow=0};over.Add(s.Find("C"),23000);Reject(()=>s.Post(over));
+    s.ApplyPayment("Sahil",false,2200);Check(s.CustomerCredit("Sahil").Available==95800);
+    over.SelectCustomer("");over.Calculate();Check(over.PaidNow==-1&&over.Credit==0);
+    over.PaidNow=0;Reject(()=>s.Post(over));
+    s.AddUser("Operator","test-only","Cashier");s.Login("Operator","test-only");
+    var denied=new Basket{Customer="Sahil",PaidNow=0};denied.Add(s.Find("C"));Reject(()=>s.Post(denied));
+    Console.WriteLine("Customer limits, partial payments, draft changes, repayments and credit restrictions passed");
+}
+SyncTests.Run(dir);
 Directory.Delete(dir, true);

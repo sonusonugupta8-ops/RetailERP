@@ -22,14 +22,16 @@ public partial class MainWindow : Window
     MainWindowViewModel VM => (MainWindowViewModel)DataContext!;
     Basket Cart { get => VM.Cart; set => VM.Cart = value; }
     Store db = null!;
-    static readonly string Root = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "RetailERP");
-    string live = Path.Combine(Root, "shop.db");
+    string home = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "RetailERP");
+    string live = "";
+    string Root => string.IsNullOrEmpty(live)?home:Path.GetDirectoryName(live)!;
     bool demo, rail, compact, busy, locked;
     int tab;
     readonly string[] tabs = { "Overview", "Billing", "Inventory", "Purchases", "Customers", "Reports", "Settings" };
     readonly string[] icons = { "⌂", "▤", "◇", "▱", "♙", "▥", "⚙" };
     TextBox search = null!;
     Action? cancel;
+    bool enterHeld, escapeHeld;
     public MainWindow()
     {
         InitializeComponent();
@@ -40,9 +42,21 @@ public partial class MainWindow : Window
         var timer = new DispatcherTimer { Interval = TimeSpan.FromMinutes(5) };
         timer.Tick += (_, _) => { if (!busy && Shell.IsVisible && !demo && db.Role == "Owner" && lastDaily != Store.Today) Guard(Schedule); };
         timer.Start();
-        Closed += (_, _) => { timer.Stop(); db?.Dispose(); };
+        #if NET10_0_OR_GREATER
+        var uploads=new DispatcherTimer{Interval=TimeSpan.FromSeconds(15)};
+        uploads.Tick+=(_,_)=>PumpSync();
+        uploads.Start();
+        Closed+=(_,_)=>uploads.Stop();
+#endif
+        Closed += (_, _) => { StopSync();timer.Stop(); db?.Dispose(); };
         Identity.Click += (_, _) => Ask("Sign out?", "Your draft will remain on this workstation.", Start);
         AddHandler(KeyDownEvent, Keys, Avalonia.Interactivity.RoutingStrategies.Tunnel);
+        AddHandler(KeyUpEvent, (_, e) =>
+        {
+            if (e.Key == Key.Enter) enterHeld = false;
+            if (e.Key == Key.Escape) escapeHeld = false;
+        }, Avalonia.Interactivity.RoutingStrategies.Tunnel, handledEventsToo: true);
+        Deactivated += (_, _) => enterHeld = escapeHeld = false;
     }
     string lastError = "";
     void Guard(Action a) { try { a(); } catch (Exception e) { lastError = e.ToString(); if (Shade.IsVisible) Error.Text = e.Message; else Dialog("Could not continue", () => { }, null, null, T(e.Message)); } }
@@ -81,42 +95,79 @@ public partial class MainWindow : Window
         DialogTitle.Text = title; Form.Children.Clear(); Actions.Children.Clear(); Error.Text = "";
         foreach (var c in controls) Form.Children.Add(c);
         locked = back == null; cancel = back;
-        if (back != null) Actions.Children.Add(B("Back", () => { Dismiss(); back(); }));
-        if (ok != null) Actions.Children.Add(B(ok, apply!, true));
+        if (back != null) Actions.Children.Add(B("Back   Esc", () => { Dismiss(); back(); }));
+        if (ok != null)
+        {
+            bool quick = ok is "Apply" or "Confirm" or "New sale";
+            var action = B(quick ? ok + "   Enter" : ok, apply!, true);
+            if (quick) action.Classes.Add("enterAction");
+            Actions.Children.Add(action);
+        }
         Shade.IsVisible = true; Shell.IsEnabled = false;
-        Dispatcher.UIThread.Post(() => { if (Shade.IsVisible) Form.Children.OfType<TextBox>().FirstOrDefault()?.Focus(); });
+        Dispatcher.UIThread.Post(() =>
+        {
+            if (!Shade.IsVisible) return;
+            var field = Form.Children.OfType<TextBox>().FirstOrDefault(t => t.IsVisible && t.IsEnabled);
+            if (field != null) field.Focus();
+            else Actions.Children.OfType<Button>().FirstOrDefault(b => b.Classes.Contains("enterAction"))?.Focus();
+        });
     }
     void Ask(string title, string message, Action yes) => Dialog(title, () => { }, "Confirm", () => { Dismiss(); yes(); }, T(message));
     void Start()
     {
-        db?.Dispose(); Directory.CreateDirectory(Root); Shell.IsVisible = false; demo = false;
-        var exists = File.Exists(live);
+        StopSync();db?.Dispose(); live="";lastDaily=""; Directory.CreateDirectory(home); Shell.IsVisible = false; demo = false;
+        var shops = LocalShops();
         Dialog("RetailERP", null, null, null, T("Offline billing and inventory", 17),
-        B(exists ? "Open shop" : "Create shop", () => Open(live, false), true),
-        B("Try demo   ·   Urban Wear", () => Open(Path.Combine(Root, "demo.db"), true)), B("Restore backup", Restore));
+        B("Create shop",()=>{live=NewShopPath();ChooseShop();},shops.Count==0),
+        OpenButton(shops),
+        B("Try demo   ·   Urban Wear", () => Open(Path.Combine(home, "demo.db"), true)), B("Restore backup", ()=>SelectShop(shops,true)));
     }
     void Open(string path, bool example)
     {
-        db?.Dispose(); db = new Store(path); demo = example;
-        if (demo)
+        live=path; demo=example;
+        Work(() =>
         {
-            Work(() => { bool fresh = db.Get("shop") == ""; if (fresh) db.Create("Urban Wear", "DEMO", "Clothing and sarees", "", "Demo", "demo-only"); db.Login("Demo", "demo-only"); if (fresh) db.Demo(); }, EnterShop); return;
-        }
+            db?.Dispose();
+            db = new Store(path);
+            if (!example) return;
+            bool fresh = db.Get("shop") == "";
+            if (fresh) db.Create("Urban Wear", "DEMO", "Clothing and sarees", "", "Demo", "demo-only");
+            db.Login("Demo", "demo-only");
+            if (fresh) db.Demo();
+        }, () => { if(example) EnterShop(); else SignIn(); });
+    }
+    void SignIn()
+    {
         var user = Box("Username", "Owner"); var password = Box("Password • 8 characters minimum"); password.PasswordChar = '●';
         if (db.Get("shop") != "") { Dialog(db.Get("shop"), Start, "Sign in", () => { var u = V(user); var p = V(password); Work(() => db.Login(u, p), EnterShop); }, user, password); return; }
-        var shop = Box("Shop name"); var profile = Box("Business profile", "General retail"); var prefix = Box("Invoice prefix", "INV");
+        ChooseShop();
+    }
+    void ChooseShop()
+    {
+        var options = Stack(T("Shop type is permanent. Choose Mixed shop to select different product types while billing."));
+        for (int i = 0; i < Business.Shops.Length; i += 2)
+        {
+            Button Option(Business b) => B(b.Name, () => Setup(b));
+            options.Children.Add(Row("*,*", Option(Business.Shops[i]), i + 1 < Business.Shops.Length ? Option(Business.Shops[i + 1]) : T("")));
+        }
+        Dialog("What kind of shop are you creating?", Start, null, null, options);
+    }
+    void Setup(Business profile)
+    {
+        var user = Box("Username", "Owner"); var password = Box("Password • 8 characters minimum"); password.PasswordChar = '●';
+        var shop = Box("Shop name"); var prefix = Box("Invoice prefix", "INV");
         var paper = new ComboBox { ItemsSource = new[] { "A4", "58mm", "80mm" }, SelectedIndex = 0 };
         var address = Box("Address"); var phone = Box("Contact"); var gst = Box("GSTIN (optional)");
-        Dialog("Create shop", Start, "Create", () =>
+        Dialog("Create shop • " + profile.Name, ChooseShop, "Create", () =>
         {
             var format = (string)paper.SelectedItem!;
-            var args = new[] { V(shop), V(prefix), V(profile), V(address) + " " + V(phone) + " " + V(gst), V(user), V(password) };
-            Work(() => { db.Create(args[0], args[1], args[2], args[3], args[4], args[5]); db.Set("paper", format); db.Login(args[4], args[5]); }, EnterShop);
-        }, shop, profile, address, phone, gst, T("INR   •   April–March financial year"), prefix, paper, user, password);
+            var args = new[] { V(shop), V(prefix), profile.Name, V(address) + " " + V(phone) + " " + V(gst), V(user), V(password) };
+            Work(() => { Directory.CreateDirectory(Root);db?.Dispose();db=new Store(live);db.Create(args[0], args[1], args[2], args[3], args[4], args[5]); db.Set("paper", format); db.Login(args[4], args[5]); }, EnterShop);
+        }, shop, address, phone, gst, T("INR   •   April–March financial year"), prefix, paper, user, password);
     }
     void EnterShop()
     {
-        Dismiss(); Shell.IsVisible = true; Schedule(); var keys = db.Get("keys-" + db.User).Split(',');
+        profile = db.Profile; legacy = db.Legacy; Dismiss(); Shell.IsVisible = true; Schedule(); var keys = db.Get("keys-" + db.User).Split(',');
         shortcuts = keys.Length == standard.Length ? keys.Select(x => (Key)Enum.Parse(typeof(Key), x)).ToArray() : standard;
         Cart = db.Resume() ?? new(); compact = db.Get("compact") == "1";
         RequestedThemeVariant = db.Get("dark") == "1" ? ThemeVariant.Dark : ThemeVariant.Light;
@@ -130,13 +181,42 @@ public partial class MainWindow : Window
         var mark = new PathIcon { Foreground = Brushes.White, Data = Geometry.Parse("M0,10 L28,0 28,10 0,20 Z M0,23 L17,17 17,27 0,33 Z"), Width = 25, Height = 32 };
         logo.Content = rail ? mark : Row("Auto,*", mark, T("RetailERP", 21, true)); logo.Margin = new Thickness(0, 0, 0, 26); Rail.Children.Add(logo);
         for (int i = 0; i < tabs.Length; i++) { int j = i; var b = B(icons[i] + (rail ? "" : "    " + tabs[i]), () => Go(j), i == index); b.Classes.Add("nav"); b.FontSize = 16; ToolTip.SetTip(b, tabs[i]); Rail.Children.Add(b); }
-        Status.Text = demo ? "Demo • local" : "Local"; VM.Heading = index == 1 ? "New sale   ·   Draft" : tabs[index];
+        Status.Text = demo ? "Demo • local" : syncLabel; VM.Heading = index == 1 ? "New sale   ·   Draft" : tabs[index];
         switch (index) { case 0: Overview(); break; case 1: Billing(); break; case 2: Inventory(); break; case 3: Purchases(); break; case 4: Parties(false); break; case 5: Reports(); break; case 6: Settings(); break; }
     }
     void Keys(object? sender, KeyEventArgs e)
     {
         if (busy) return;
-        if (Shade.IsVisible) { if (e.Key == Key.Escape && !locked) { var a = cancel; Dismiss(); Guard(() => a?.Invoke()); e.Handled = true; } return; }
+        // One physical press cannot accept a second dialog or leak into the bill.
+        if ((e.Key == Key.Enter && enterHeld) || (e.Key == Key.Escape && escapeHeld))
+        {
+            e.Handled = true;
+            return;
+        }
+        if (Shade.IsVisible)
+        {
+            if (e.Source is ComboBox { IsDropDownOpen: true }) return;
+            if (e.Key == Key.Escape && !locked)
+            {
+                escapeHeld = e.Handled = true;
+                var back = cancel;
+                Dismiss();
+                if (back != null) Guard(back);
+            }
+            else if (e.Key == Key.Enter && e.KeyModifiers == KeyModifiers.None)
+            {
+                if (e.Source is TextBox { AcceptsReturn: true } or ComboBox or Avalonia.Controls.Calendar) return;
+                enterHeld = true;
+                // Tab navigation must still activate the button the user focused.
+                if (e.Source is Button { IsEffectivelyEnabled: true } focused && !focused.Classes.Contains("enterAction")) return;
+                var submit = Actions.Children.OfType<Button>().FirstOrDefault(b => b.Classes.Contains("enterAction"));
+                if (submit == null || !submit.IsEffectivelyEnabled) return;
+                e.Handled = true;
+                submit.RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
+            }
+            return;
+        }
+        if (e.Key == Key.Enter && e.Source is Button) enterHeld = true;
         if (!Shell.IsVisible) return;
         var index = Array.IndexOf(shortcuts, e.Key); if (index < 0) return;
         Action? action = standard[index] switch

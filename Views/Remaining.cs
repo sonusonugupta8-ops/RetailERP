@@ -23,18 +23,19 @@ public partial class MainWindow
             bool replace = File.Exists(live);
             Dialog("Restore " + shop + "?", Restore, "Restore", () =>
             {
-                var u = V(name); var p = V(password); var cu = V(current); var cp = V(secret); Work(() => Store.RestoreShop(file, live, u, p, cu, cp, BackupPath), Start);
-            }, T(replace ? "This replaces the current shop after creating a safety backup." : "Creates a new local shop."), replace ? Stack(current, secret) : T(""));
+                var u = V(name); var p = V(password); var cu = V(current); var cp = V(secret); Work(()=>{Directory.CreateDirectory(Root);Store.RestoreShop(file,live,u,p,cu,cp,BackupPath);},Start);
+            }, T(replace ? "Replace "+Store.ShopName(live)+" after creating a safety backup." : "Creates a new local shop."), replace ? Stack(current, secret) : T(""));
         }, path, name, password);
     }
     void Admin(StackPanel box)
     {
         if (db.Role != "Owner") return;
+        box.Children.Add(B("Customize product fields", FieldSettings));
         box.Children.Add(B("Edit shop", () =>
         {
-            var name = Box("Shop", db.Get("shop")); var profile = Box("Profile", db.Get("profile")); var details = Box("Address, phone, GSTIN", db.Get("details"));
+            var name = Box("Shop", db.Get("shop")); var savedType = db.Get("profile"); var details = Box("Address, phone, GSTIN", db.Get("details"));
             var prefix = Box("Prefix", db.Get("prefix")); var place = Box("Place of supply", db.Get("place"));
-            Dialog("Shop details", () => { }, "Save", () => { db.Configure(V(name), V(profile), V(details), V(prefix), V(place)); EnterShop(); }, name, profile, details, prefix, place);
+            Dialog("Shop details", () => { }, "Save", () => { db.Configure(V(name), savedType, V(details), V(prefix), V(place)); EnterShop(); }, name, T("Shop type • "+savedType+" (locked)"), details, prefix, place);
         }));
         box.Children.Add(B("Change operator role", () =>
         {
@@ -73,11 +74,12 @@ public partial class MainWindow
             }, user, pw, roles);
         }));
         if (demo) return;
+        box.Children.Add(B("Synchronisation", SyncPanel));
         box.Children.Add(T("Local data • " + Root));
         box.Children.Add(B("Back up now", () => { var path = BackupPath; Work(() => db.Backup(path), () => Dialog("Backup verified", () => { }, null, null, T(path))); }));
         var keep = Box("Daily copies • 0 disables", db.Get("keep") == "" ? "0" : db.Get("keep"));
         box.Children.Add(Row("*,Auto", keep, B("Save daily retention", () => { Require(int.TryParse(V(keep), out int k) && k >= 0 && k <= 365, "Use 0–365."); db.Set("keep", k.ToString()); Schedule(); })));
-        box.Children.Add(B("Audit log", () => Dialog("Recent actions • UTC", () => { }, null, null, T(string.Join("\n", db.Rows("select * from audit order by rowid desc limit 60").Select(r => string.Join("   ", r)))))));
+        box.Children.Add(B("Audit log", () => Dialog("Recent actions • IST", () => { }, null, null, T(string.Join("\n", db.Rows("select * from audit order by rowid desc limit 60").Select(r => IndianDates.Timestamp(r[0]) + "   " + r[1] + "   " + r[2]))))));
     }
     void Schedule()
     {

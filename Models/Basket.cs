@@ -9,6 +9,8 @@ namespace RetailERP.Models;
 
 public class Item
 {
+    public List<AttributeValue> Attributes = new();
+    public string Extra() => string.Join(" · ", Attributes.Where(x => x.Value != "").Select(x => x.Name + " " + x.Value));
     public string Sku = "", Code = "", Name = "", Variant = "", Unit = "pc", Batch = "", Expiry = "", Kind = "", Details = "", Hsn = "", Serial = "";
     public string LotGroup = "";
     public long PacksPerBox = 1;
@@ -16,7 +18,7 @@ public class Item
     public string Category = "", Brand = "", Manufacturer = "", Composition = "", Rack = "", Color = "", Warranty = "";
     public long Rate, Cost, Stock, Minimum, Tax, Mrp;
     public bool Inclusive, Inactive;
-    public override string ToString() => Name + "  " + Variant + "  " + Batch;
+    public override string ToString() => Business.Join(Name, Business.For(Kind).Summary(this));
 }
 public class Line
 {
@@ -34,6 +36,19 @@ public class Basket
     public string ExchangeOf = "", Prescription = "", Prescriber = "";
     public bool Interstate;
     public long Discount, Received, Upi, Credit;
+    // -1 keeps the original fixed tender behaviour for older drafts and full payment.
+    public long PaidNow = -1;
+    public void ResetTender()
+    {
+        PaidNow = -1;
+        Received = Upi = Credit = 0;
+        Reference = "";
+    }
+    public void SelectCustomer(string name)
+    {
+        if (Customer != name) ResetTender();
+        Customer = name;
+    }
     public List<Line> Lines = new();
     public long Gross => Lines.Sum(l => l.Gross);
     public long Total => Lines.Sum(l => l.Total);
@@ -68,12 +83,13 @@ public class Basket
             var p = line.Product;
             line.Tax = Round((line.Gross - line.Discount) * (decimal)p.Tax / (10000 + (p.Inclusive ? p.Tax : 0)));
         }
+        if (PaidNow >= 0) Credit = Math.Max(0, Total - PaidNow);
     }
     public string Receipt()
     {
         Calculate();
         return Shop + "\n" + (Number == "" ? "DRAFT • NOT POSTED" : Number + "    " + Date) + "\n" + (Customer == "" ? "Walk-in customer" : Customer) + "\n\n" +
-        string.Join("\n", Lines.Select(l => $"{l.Product} {l.Product.Serial} {l.Product.Expiry}\nHSN {l.Product.Hsn}   GST {l.Product.Tax / 100m:0.##}% {Money(l.Tax)} {(l.Product.Inclusive ? "included" : "added")}\n{l.Qty / 1000m:0.###} {l.Product.Unit} × {Money(l.Rate)}    {Money(l.Gross)}")) +
+        string.Join("\n", Lines.Select(l => $"{l.Product} {l.Product.Extra()} {(Business.For(l.Product.Kind) == Business.Pharmacy ? "" : IndianDates.Display(l.Product.Expiry))}\nHSN {l.Product.Hsn}   GST {l.Product.Tax / 100m:0.##}% {Money(l.Tax)} {(l.Product.Inclusive ? "included" : "added")}\n{l.Qty / 1000m:0.###} {l.Product.Unit} × {Money(l.Rate)}    {Money(l.Gross)}")) +
         "\n\nSubtotal   " + Money(Gross) + "\nDiscount   " + Money(Discount) + "\n" + (Interstate ? "IGST " + Money(Tax) : "CGST " + Money(Tax / 2) + "   SGST " + Money(Tax - Tax / 2)) +
         "\nTotal   " + Money(Total) + "\n" + Method + "   " + Money(Total - Upi - Credit) + (Upi > 0 ? "   UPI " + Money(Upi) : "") + (Credit > 0 ? "   Due " + Money(Credit) : "") + (Received > 0 ? "\nTendered   " + Money(Received) : "") + "\nChange   " + Money(Change);
     }

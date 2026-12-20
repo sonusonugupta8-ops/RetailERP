@@ -12,7 +12,7 @@ public sealed partial class Store
     {
         public string Day = "", Reference = "";
         public long Due;
-        public override string ToString() => Day + "   " + Reference + "   " + Money(Due);
+        public override string ToString() => IndianDates.Display(Day) + "   " + Reference + "   " + Money(Due);
     }
     // Replay legacy unassigned settlements in posting order. Refunds consume their own invoice first.
     public List<Debt> Outstanding(string party, bool supplier)

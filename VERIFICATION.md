@@ -2,7 +2,7 @@
 
 ## Scope and files
 
-This is an offline, single-workstation evaluation build. The requested core sale workflow is running. The broader desktop milestones remain partial. No server, mobile app, sign-in service or deployment was added.
+This is a local-first, single-workstation evaluation build with optional outbound uploads on .NET 10. The requested core sale workflow is running. The broader desktop milestones remain partial. No server, mobile app, sign-in service or deployment was added.
 
 - RetailERP.csproj keeps Avalonia 11.3.12, CommunityToolkit.Mvvm 8.2.1, the previous D-Bus patch, conditional x86 and binding redirects. Added Microsoft.Data.Sqlite 10.0.8 and SQLitePCLRaw.bundle_e_sqlite3 3.0.2. The default older native bundle raised NU1903. The final NuGet audit including transitive packages reported no known vulnerable packages.
 - Program.cs selects software rendering on net48 only. One legacy test exited abnormally after its checks with the earlier configuration. Three subsequent cycles with software rendering exited normally. The cause is not independently established.
@@ -40,3 +40,31 @@ The benchmarks above are from the earlier release build. Both updated Release ta
 Full localization, further service and asynchronous UI separation, native printer selection and peripheral management, richer template editing, complete cross-report filtering, and signed installers remain outstanding. Windows 7 SP1, 4 GB hardware, macOS execution, startup and scrolling on low-memory hardware, real DPI scaling, disconnected network tests, physical scanner and printer tests, and professional GST and pharmacy validation were not available or completed. Treat this as an evaluation build.
 
 See README.md for commands, data locations and recovery steps.
+
+## Business profile verification
+
+The updated net48 x86 and net10.0 x64 Windows Release builds completed with zero errors and warnings. Both service suites and both --capture-demo runs passed with isolated synthetic databases. Models/Business.cs defines the available types. Services/Profiles.cs and Views/Profiles.cs implement owner configuration, per-type views and reporting.
+
+The tests cover a ten-type invoice across reconnect, sale and return lines, custom text persistence, hiding fields, owner-only configuration, classification of an untyped item after changing shop type, and distinguishing cosmetics from medicine on return. The window harness selected Mixed shop through setup, checked batch and serial field visibility across the ten product types, saved a custom attribute through the form and repeated the fresh-shop checkout. See Shop-setup.png, Pharmacy-form.png, Clothing-form.png and Grocery-form.png.
+
+No live shop was opened or changed. Existing XML records use default values for absent fields. A real historical database upgrade, CSV permutations, all possible free-text type names and platform-specific checks outside these Windows runs remain unverified. Profile reports provide stock and invoice-line detail. Shared accounting and customer screens retain the same workflows across shops.
+
+## Desktop synchronisation
+
+[SYNC.md](SYNC.md) describes schema version 3 and the planned Django interface. Tests/SyncTests.cs uses disposable shops and simulated receivers. Coverage includes version 2 migration, backup source preservation, restore identity, draft and stock preservation, balanced accounts, rollback, repeated checkout, stable revisions, paging, cancellation, concurrent changes, stale receipts, lost responses, retry delays and conflict handling while offline sales continue. The modern target also exercises HTTP serialization and bearer authentication using an in-process message handler. The desktop capture scenario opens the owner status panel.
+
+No live shop, external server, physical network interruption, production-scale migration or multi-device reconciliation was tested. Inbound synchronisation and server implementation remain pending.
+
+## Purchase entry
+
+The desktop test uses a synthetic mixed shop, a zero-stock medicine, a supplier name search and simulated barcode input. It selects two ten-tablet strips, enters ₹100 per strip before GST, deducts ₹10 from the line and adds 5% GST. It checks for zero stock before confirmation, returns to the form, confirms once, and checks 20 tablets and ₹149.50 payable after ₹50 cash. The service suite also covers duplicate invoices, invalid lines, changed prices, opening a separate batch, split receipts and purchase returns. Physical scanner operation and professional tax review remain unverified.
+
+The optional purchase_terms table is created when the first structured purchase is saved and participates in the sync queue. Existing orders with no terms retain their original valuation rules. The supplier invoice date is used for immediate receipts. Open orders post on the later receipt day. Purchase payments in this form are cash only.
+
+## Customer payments
+
+Synthetic desktop checks select a customer with a ₹1,000 limit, apply full credit, apply a partial payment, revert to full payment, then switch to walk-in and check for cleared and hidden credit. The ledger suite checks a ₹42 bill, ₹20 split between cash and UPI, held amount recalculation on draft reload, repayment, over-limit rejection and cashier restrictions.
+
+## Keyboard billing
+
+The desktop capture exercises routed Avalonia key events in a synthetic shop. It checks barcode entry, quantity editing, payment validation, repeated Enter, cancelling review, product and customer selection with both arrow keys, empty matches, partial barcode protection, customer cancellation and keyboard checkout using a remapped completion key. These are simulated keystrokes. A physical barcode scanner was not used.

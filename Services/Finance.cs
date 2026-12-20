@@ -11,7 +11,8 @@ public sealed partial class Store
         Require(Role == "Owner" && shop != "" && prefix != "", "Owner, shop name and prefix required.");
         Atomic(() =>
         {
-            Set("shop", shop); Set("profile", profile); Set("details", details); Set("prefix", prefix); Set("place", place);
+            Require(profile == Get("profile"), "Shop type is fixed at creation.");
+            Set("shop", shop); Set("details", details); Set("prefix", prefix); Set("place", place);
             Audit("Shop settings updated");
         });
     }

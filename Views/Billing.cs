@@ -26,12 +26,19 @@ public partial class MainWindow
             Require(p.Stock > 0 && (p.Expiry == "" || string.CompareOrdinal(p.Expiry, Services.Store.Today) >= 0), "Out of stock or expired.");
             Cart.Add(p); RefreshCart();
         }
+        var selection = new SearchSelection();
+        var input = search;
+        int revision = 0;
         void Match()
         {
-            results.Children.Clear(); var matches = db.Search(V(search));
+            selection.Clear();
+            results.Children.Clear();
+            var term = V(input);
+            var matches = db.Search(term);
             foreach (var p in matches)
             {
-                var unit = B(p + "   •   " + p.Sku + "    " + Money(p.Rate) + "    Stock " + N(p.Stock, 1000) + "   " + p.Expiry, () => Add(p));
+                var unit = B(Describe(p) + "   •   " + p.Sku + "    " + Money(p.Rate) + "    Stock " + N(p.Stock, 1000) + "   " + IndianDates.Display(p.Expiry), () => Add(p));
+                selection.Add(unit);
                 if (p.LotGroup != "" || p.PacksPerBox > 1)
                 {
                     var choose = B("Units / lots", () =>
@@ -51,33 +58,49 @@ public partial class MainWindow
             }
             if (matches.Count == 0) results.Children.Add(B("No matches   ·   Add product", () => Product(null)));
             popup.IsVisible = true;
+            popup.Offset = default;
+            // A numeric scanner prefix must never silently substitute another item.
+            if (matches.Count > 0 && term.Length > 0 &&
+                (!term.All(char.IsDigit) || matches[0].Code == term || matches[0].Sku == term))
+                selection.Highlight(0);
         }
-        var input = search; int revision = 0;
-        search.TextChanged += async (_, _) =>
+        input.PropertyChanged += async (_, e) =>
         {
+            if (e.Property != TextBox.TextProperty) return;
             var current = ++revision;
             popup.IsVisible = false;
+            selection.Clear();
             if (V(input) == "") return;
             await System.Threading.Tasks.Task.Delay(130);
             if (current == revision && search == input && tab == 1 && !busy && Shell.IsVisible && !Shade.IsVisible && IsVisible) Guard(Match);
         };
-        search.KeyDown += (_, e) => Guard(() =>
+        SearchKeys(input, key =>
         {
-            if (e.Key == Key.Enter)
+            revision++;
+            if (key == Key.Escape)
             {
-                e.Handled = true; var term = V(search); var matches = db.Search(term);
-                if (term.Length > 0 && matches.Count > 0 && (!term.All(char.IsDigit) || matches[0].Code == term || matches[0].Sku == term)) Add(matches[0]); else Match();
+                input.Text = "";
+                selection.Clear();
+                popup.IsVisible = false;
+                return;
             }
-            if (e.Key == Key.Escape) { search.Text = ""; popup.IsVisible = false; }
+            if (!popup.IsVisible) Match();
+            if (key == Key.Enter) selection.Accept();
+            else selection.Move(key);
         });
-        var hint = T("Search product or scan barcode", 16); hint.Opacity = .78; hint.Margin = new Thickness(12, 0, 64, 0); hint.IsHitTestVisible = false;
+        var hint = T("Search or scan   ·   ↑ ↓ select   Enter add", 15); hint.Opacity = .78; hint.Margin = new Thickness(12, 0, 64, 0); hint.IsHitTestVisible = false;
         var shortcut = T(Hint(Key.F2) + "    ▥"); shortcut.HorizontalAlignment = HorizontalAlignment.Right; shortcut.Margin = new Thickness(0, 0, 12, 0); shortcut.IsHitTestVisible = false;
         search.TextChanged += (_, _) => hint.IsVisible = V(search) == "";
         var field = new Grid(); field.Children.Add(search); field.Children.Add(hint); field.Children.Add(shortcut);
-        var top = Row("2*,*", field, B(Cart.Customer == "" ? "♙   Walk-in customer     ⌄" : Cart.Customer, () => Parties(true)));
+        var top = Row("2*,*", field, B((Cart.Customer == "" ? "Walk-in customer" : Cart.Customer) + "   " + Hint(Key.F3) + "  ⌄", () => Parties(true)));
+        var account = db.CustomerCredit(Cart.Customer);
+        var canCredit = db.Manager && account.Available > 0;
+        Control header = Cart.Customer=="" ? top : Stack(top, CreditStrip(account));
         const string widths = "2.3*,*,162,*,1.1*,40";
         TextBlock Right(string text) { var t = T(text, 16, true); t.HorizontalAlignment = HorizontalAlignment.Right; return t; }
-        var head = new Border { Padding = new Thickness(12, 10), Background = Brush.Parse("#2093AAC2"), Child = Row(widths, T("Product", 15, true), T("Variant", 15, true), T("Quantity", 15, true), Right("Rate"), Right("Amount"), T("")) };
+        var kinds = Cart.Lines.Select(x => TypeOf(x.Product)).Distinct().ToArray();
+        var billingType = profile == Business.Mixed && kinds.Length == 1 ? kinds[0] : profile;
+        var head = new Border { Padding = new Thickness(12, 10), Background = Brush.Parse("#2093AAC2"), Child = Row(widths, T(billingType.Product, 15, true), T(kinds.Any(k=>k!=billingType) ? "Details" : billingType.Column, 15, true), T("Quantity", 15, true), Right("Rate"), Right("Amount"), T("")) };
         var list = new ListBox
         {
             ItemsSource = Cart.Lines,
@@ -93,7 +116,7 @@ public partial class MainWindow
                 }
                 qty.KeyDown += (_, e) => { if (e.Key == Key.Escape) { qty.Text = N(l.Qty, 1000); Status.Text = "Local"; e.Handled = true; } if (e.Key == Key.Enter) { e.Handled = true; Guard(() => Set(Parse(V(qty), 1000))); } };
                 qty.TextChanged += (_, _) => { if (qty.IsFocused) Status.Text = V(qty) != N(l.Qty, 1000) ? "Press Enter to apply" : "Local"; };
-                var title = T(p.Name, 17, true); ToolTip.SetTip(title, p.Sku + " • " + N(p.Stock, 1000) + " " + p.Unit + " • GST " + N(p.Tax) + "% • " + p.Expiry);
+                var title = T(Business.Join(p.Name, p.Extra()), 16, true); ToolTip.SetTip(title, p.Sku + " • " + N(p.Stock, 1000) + " " + p.Unit + " • GST " + N(p.Tax) + "% • " + IndianDates.Display(p.Expiry));
                 Control label = title;
                 if (!compact)
                 {
@@ -102,38 +125,28 @@ public partial class MainWindow
                         Width = 38,
                         Height = 42,
                         Foreground = Brush.Parse(p.Name == "White Tee" ? "#BBC4D1" : p.Name == "Navy Polo" ? "#24395A" : "#347DA4"),
-                        Data = Geometry.Parse(p.Name.Contains("Jeans") ? "M4,0 H26 L30,45 H19 L15,16 11,45 H0 Z" : p.Kind == "Clothing" ? "M0,10 L12,1 Q20,12 28,1 L40,10 34,18 30,15 30,40 10,40 10,15 6,18 Z" : "M0,10 L20,0 40,10 20,20 Z M0,13 L18,23 18,42 0,32 Z M22,23 L40,13 40,32 22,42 Z")
+                        Data = Geometry.Parse(p.Name.Contains("Jeans") ? "M4,0 H26 L30,45 H19 L15,16 11,45 H0 Z" : TypeOf(p) == Business.Clothing ? "M0,10 L12,1 Q20,12 28,1 L40,10 34,18 30,15 30,40 10,40 10,15 6,18 Z" : "M0,10 L20,0 40,10 20,20 Z M0,13 L18,23 18,42 0,32 Z M22,23 L40,13 40,32 22,42 Z")
                     };
                     label = Row("Auto,*", Picture(p.Sku, art), title);
                 }
                 var remove = B("×", () => { Cart.Lines.Remove(l); if (Cart.Gross < Cart.Discount) Cart.Discount = 0; RefreshCart(); }); ToolTip.SetTip(remove, "Remove " + p.Name);
-                var row = Row(widths, label, T(p.Variant + " " + p.Batch), Row("40,*,40", B("−", () => Set(l.Qty - 1000)), qty, B("+", () => Set(l.Qty + 1000))), Right(Money(l.Rate)), Right(Money(l.Gross)), remove);
+                var row = Row(widths, label, T(TypeOf(p).Summary(p)), Row("40,*,40", B("−", () => Set(l.Qty - 1000)), qty, B("+", () => Set(l.Qty + 1000))), Right(Money(l.Rate)), Right(Money(l.Gross)), remove);
                 row.MinHeight = compact ? 32 : 60; return new Border { Child = row, BorderThickness = new Thickness(0, 0, 0, 1), BorderBrush = Brush.Parse("#5098A9BE") };
             })
         };
         var add = Row("*,Auto,Auto", B("＋   Add item", () => { Match(); FocusSearch(); }), B("Held / quotes", Held), B("Clear", Clear));
-        Button Pay(string m) => B(m, () => { Cart.Method = m; Cart.Upi = Cart.Received = Cart.Credit = 0; RefreshCart(); }, Cart.Method == m);
-        var pay = Stack(T("Payment method", 16, true), Row("*,*,*,*", Pay("Cash"), Pay("UPI"), Pay("Card"), B("More", Tender)), T(Cart.Credit + Cart.Upi > 0 ? "UPI " + Money(Cart.Upi) + " • Due " + Money(Cart.Credit) : "Change   " + Money(Cart.Change)));
+        Button Pay(string m) => B(m, () => { Cart.Method = m; Cart.ResetTender(); RefreshCart(); }, Cart.Method == m && Cart.Credit == 0);
+        var pay = Stack(T("Payment method", 16, true), Row("*,*,*,*", Pay("Cash"), Pay("UPI"), Pay("Card"), B("More", () => Tender())), T(PaymentSummary()));
+        if (canCredit) pay.Children.Insert(2, PaymentModes(Cart.Credit==0?0:Cart.Credit==Cart.Total?1:2, account.Available, mode=>Tender(mode)));
         var sum = Stack(Row("*,Auto", T("Subtotal"), Right(Money(Cart.Gross))), Row("*,Auto", B("Discount   " + Hint(Key.F6), Discount), Right("−" + Money(Cart.Discount))), Row("*,Auto", T("GST in total"), Right(Money(Cart.Tax))), Row("*,Auto", T("Total", 23, true), T(Money(Cart.Total), 27, true)));
         var bottom = Row("1.25*,20,*", pay, new Separator { Width = 1, Height = 125 }, sum);
         var footer = Row("*,*,1.65*", B("Ⅱ   Hold    " + Hint(Key.F4), Hold), B("Print    " + Hint(Key.F8), () => Preview(Cart)), B("✓   Complete sale    " + Hint(Key.F10), Checkout, true)); footer.Height = 50; foreach (var c in footer.Children.OfType<Button>()) { c.Height = 48; c.FontSize = 16; }
-        Page.Content = Down("Auto,Auto,Auto,*,Auto,Auto,Auto", top, popup, head, list, add, bottom, footer); FocusSearch();
+        Page.Content = Down("Auto,Auto,Auto,*,Auto,Auto,Auto", header, popup, head, list, add, bottom, footer); FocusSearch();
     }
     void Discount()
     {
         Require(db.Manager, "Manager approval required."); var d = Box("Discount ₹", N(Cart.Discount));
         Dialog("Invoice discount", () => { }, "Apply", () => { var n = Parse(V(d)); Require(n >= 0 && n <= Cart.Gross, "Invalid discount."); Cart.Discount = n; RefreshCart(); }, d);
-    }
-    void Tender()
-    {
-        var cash = Box("", N(Cart.Received)); var upi = Box("", N(Cart.Upi)); var due = Box("", N(Cart.Credit)); var reference = Box("Manual reference only", Cart.Reference);
-        var rx = Box("Prescription reference (optional)", Cart.Prescription); var doctor = Box("Prescriber (optional)", Cart.Prescriber);
-        var interstate = new CheckBox { Content = "Interstate GST", IsChecked = Cart.Interstate };
-        Dialog("Payment details", () => { }, "Apply", () =>
-        {
-            var c = Parse(V(cash)); var u = Parse(V(upi)); var d = Parse(V(due)); Require(c >= 0 && u >= 0 && d >= 0 && u + d <= Cart.Total, "Check amounts.");
-            Cart.Received = c; Cart.Upi = u; Cart.Credit = d; Cart.Reference = V(reference); Cart.Prescription = V(rx); Cart.Prescriber = V(doctor); Cart.Interstate = interstate.IsChecked == true; RefreshCart();
-        }, T("Cash received • 0 assumes exact remainder"), cash, T("Additional UPI amount"), upi, T("Customer credit"), due, T("Payment reference • never enter card details"), reference, interstate, rx, doctor);
     }
     void Clear() => Dialog("Start another sale?", () => { }, "Discard draft", () => { db.Exec("delete from drafts where id=@0", Cart.Id); Cart = new(); Go(1); }, B("Hold instead", Hold));
     void Hold() { if (Cart.Lines.Count == 0) { Held(); return; } SaveAs("Held"); }
@@ -154,7 +167,15 @@ public partial class MainWindow
         Require(Status.Text != "Press Enter to apply", "Press Enter in the quantity field before checkout.");
         Basket posted = null!;
         var pending = Cart;
-        Work(() => posted = db.Post(pending), () => { Cart = new(); Go(1); Preview(posted); });
+        pending.Calculate();
+        db.CheckCredit(pending);
+        Require(pending.PaidNow<=pending.Total,"Bill total changed. Review the amount paid under More.");
+        var customer = pending.Customer == "" ? "Walk-in customer" : pending.Customer;
+        var summary = customer + "\n" + string.Join("\n", pending.Lines.Select(l => l.Product + " × " + N(l.Qty, 1000) + "   " + Money(l.Gross))) +
+            "\n\nSubtotal   " + Money(pending.Gross) + "\nDiscount   " + Money(pending.Discount) + "\nGST added   " + Money(pending.Total - pending.Gross + pending.Discount) + "\nGST in total   " + Money(pending.Tax) + "\nTotal   " + Money(pending.Total) +
+            "\n" + pending.Method + "   " + Money(pending.Total - pending.Upi - pending.Credit) + (pending.Upi > 0 ? "\nAdditional UPI   " + Money(pending.Upi) : "") +
+            (pending.Credit > 0 ? "\nCredit   " + Money(pending.Credit) : "") + (pending.Received > 0 ? "\nChange   " + Money(pending.Change) : "");
+        ConfirmChange("Finalise bill?", summary, () => Work(() => posted = db.Post(pending), () => { Cart = new(); Go(1); Preview(posted); }));
     }
     void Preview(Basket b)
     {
@@ -164,7 +185,7 @@ public partial class MainWindow
             var returned = db.One("select coalesce(sum(total),0) from refunds where sale=@0", b.Id);
             if (db.One("select sale from refunds where sale=@0", b.Id) != "") receipt += "\nReturned: " + Money(long.Parse(returned));
         }
-        Dialog(b.Number == "" ? "Draft preview" : b.Number + "   •   " + Money(b.Total), () => { }, b.Number == "" ? "Continue" : "New sale", () => Go(1), T(receipt, 16), Row("*,*", B("Print", () => Print(receipt)), B("Save PDF", () => ExportDocument(receipt))), b.Number != "" ? Row("*,*", B("Return items", () => Returns(b)), B("Credit notes", () =>
+        Dialog(b.Number == "" ? "Draft preview" : b.Number + "   •   " + Money(b.Total), () => { if (tab == 1) FocusSearch(); }, b.Number == "" ? "Continue" : "New sale", () => Go(1), T(receipt, 16), Row("*,*", B("Print", () => Print(receipt)), B("Save PDF", () => ExportDocument(receipt))), b.Number != "" ? Row("*,*", B("Return items", () => Returns(b)), B("Credit notes", () =>
         {
             var notes = Stack();
             foreach (var row in db.Rows("select id from refunds where sale=@0", b.Id))
