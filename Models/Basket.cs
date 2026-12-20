@@ -13,6 +13,7 @@ public class Item
     public string Extra() => string.Join(" · ", Attributes.Where(x => x.Value != "").Select(x => x.Name + " " + x.Value));
     public string Sku = "", Code = "", Name = "", Variant = "", Unit = "pc", Batch = "", Expiry = "", Kind = "", Details = "", Hsn = "", Serial = "";
     public string LotGroup = "";
+    public string? DosageForm;
     public long PacksPerBox = 1;
     public long PackSize = 1, BulkQty, BulkRate;
     public string Category = "", Brand = "", Manufacturer = "", Composition = "", Rack = "", Color = "", Warranty = "";

@@ -35,9 +35,24 @@ public partial class MainWindow : Window
     public MainWindow()
     {
         InitializeComponent();
+        SizeChanged += (_, e) =>
+        {
+            if (Shade.IsVisible && Form.Children.FirstOrDefault() is EntryForm entry)
+                entry.Fit(e.NewSize.Height);
+        };
         RequestedThemeVariant = ThemeVariant.Light;
         SizeChanged += (_, e) => { if (!busy && !Shade.IsVisible && Shell.IsVisible && e.NewSize.Width < 1020 && !rail) { rail = true; Guard(() => Go(tab)); } };
-        Closing += (_, e) => { if (busy) e.Cancel = true; };
+        ImportStatus.Click += (_, _) => Guard(() => ShowImport());
+        Closing += (_, e) =>
+        {
+            if (busy) e.Cancel = true;
+            else if (importJob != null && !importJob.Completion.IsCompleted)
+            {
+                e.Cancel = true;
+                importJob.Cancel();
+                CloseAfterImport(importJob);
+            }
+        };
         Opened += (_, _) => { if (Environment.GetCommandLineArgs().Contains("--capture-demo")) Capture(); else Guard(Start); };
         var timer = new DispatcherTimer { Interval = TimeSpan.FromMinutes(5) };
         timer.Tick += (_, _) => { if (!busy && Shell.IsVisible && !demo && db.Role == "Owner" && lastDaily != Store.Today) Guard(Schedule); };
@@ -93,12 +108,27 @@ public partial class MainWindow : Window
     void Dialog(string title, Action? back, string? ok, Action? apply, params Control[] controls)
     {
         DialogTitle.Text = title; Form.Children.Clear(); Actions.Children.Clear(); Error.Text = "";
-        foreach (var c in controls) Form.Children.Add(c);
+        var catalogue = controls.Length == 1 ? controls[0] as CatalogueView : null;
+        var entry = controls.Length == 1 ? controls[0] as EntryForm : null;
+        bool expanded = catalogue != null || entry != null;
+        DialogPanel.Padding = new Thickness(entry != null ? 14 : 24);
+        Actions.HorizontalAlignment = entry != null ? HorizontalAlignment.Right : HorizontalAlignment.Left;
+        entry?.Fit(Bounds.Height);
+        Shade.Padding = new Thickness(expanded ? 0 : 16);
+        DialogPanel.Width = expanded ? double.NaN : 510;
+        DialogPanel.VerticalAlignment = expanded ? VerticalAlignment.Stretch : VerticalAlignment.Center;
+        DialogPanel.CornerRadius = new CornerRadius(expanded ? 0 : 12);
+        DialogScroll.IsVisible = catalogue == null;
+        DialogScroll.Offset = default;
+        CatalogueBody.Children.Clear();
+        CatalogueBody.IsVisible = catalogue != null;
+        if (catalogue != null) CatalogueBody.Children.Add(catalogue);
+        else foreach (var c in controls) Form.Children.Add(c);
         locked = back == null; cancel = back;
-        if (back != null) Actions.Children.Add(B("Back   Esc", () => { Dismiss(); back(); }));
+        if (back != null && catalogue == null) Actions.Children.Add(B("Back   Esc", () => { Dismiss(); back(); }));
         if (ok != null)
         {
-            bool quick = ok is "Apply" or "Confirm" or "New sale";
+            bool quick = ok is "Apply" or "Confirm" or "New sale" || (entry != null && ok == "Save");
             var action = B(quick ? ok + "   Enter" : ok, apply!, true);
             if (quick) action.Classes.Add("enterAction");
             Actions.Children.Add(action);
@@ -107,6 +137,8 @@ public partial class MainWindow : Window
         Dispatcher.UIThread.Post(() =>
         {
             if (!Shade.IsVisible) return;
+            if (catalogue != null) { catalogue.Search.Focus(); return; }
+            if (entry != null) { entry.FirstInput.Focus(); return; }
             var field = Form.Children.OfType<TextBox>().FirstOrDefault(t => t.IsVisible && t.IsEnabled);
             if (field != null) field.Focus();
             else Actions.Children.OfType<Button>().FirstOrDefault(b => b.Classes.Contains("enterAction"))?.Focus();
@@ -115,6 +147,8 @@ public partial class MainWindow : Window
     void Ask(string title, string message, Action yes) => Dialog(title, () => { }, "Confirm", () => { Dismiss(); yes(); }, T(message));
     void Start()
     {
+        Require(importJob == null || importJob.Completion.IsCompleted, "Finish or cancel the medicine import before signing out.");
+        ClearImport();
         StopSync();db?.Dispose(); live="";lastDaily=""; Directory.CreateDirectory(home); Shell.IsVisible = false; demo = false;
         var shops = LocalShops();
         Dialog("RetailERP", null, null, null, T("Offline billing and inventory", 17),
@@ -176,7 +210,7 @@ public partial class MainWindow : Window
     }
     void Go(int index)
     {
-        Dismiss(); tab = index; Rail.Children.Clear(); Rail.Width = rail ? 48 : 176;
+        Dismiss(); paymentKeys.Clear(); tab = index; Rail.Children.Clear(); Rail.Width = rail ? 48 : 176;
         var logo = B("", () => { rail = !rail; Go(tab); }); logo.Classes.Add("nav");
         var mark = new PathIcon { Foreground = Brushes.White, Data = Geometry.Parse("M0,10 L28,0 28,10 0,20 Z M0,23 L17,17 17,27 0,33 Z"), Width = 25, Height = 32 };
         logo.Content = rail ? mark : Row("Auto,*", mark, T("RetailERP", 21, true)); logo.Margin = new Thickness(0, 0, 0, 26); Rail.Children.Add(logo);
@@ -217,7 +251,7 @@ public partial class MainWindow : Window
             return;
         }
         if (e.Key == Key.Enter && e.Source is Button) enterHeld = true;
-        if (!Shell.IsVisible) return;
+        if (!Shell.IsVisible || TryPaymentKey(e)) return;
         var index = Array.IndexOf(shortcuts, e.Key); if (index < 0) return;
         Action? action = standard[index] switch
         {

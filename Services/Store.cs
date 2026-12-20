@@ -142,7 +142,7 @@ public sealed partial class Store : IDisposable
         var type=Business.For(p.Kind,shop==Business.Mixed?Business.General:shop);
         Require(shop==Business.Mixed||type==shop,"Product type must match the shop.");
         Require(!string.IsNullOrWhiteSpace(p.Sku)&&!string.IsNullOrWhiteSpace(p.Name),"Name and SKU are required.");
-        Require(p.Unit.Any(char.IsLetter),"Enter a base unit such as tablet, bottle, kg or pc. Enter the quantity in Opening stock.");
+        Require((type==Business.Pharmacy && p.Unit=="") || p.Unit.Any(char.IsLetter),"Enter a base unit such as tablet, bottle, kg or pc. Enter the quantity in Opening stock.");
         Require(p.Stock>=0&&p.Cost>=0,"Opening stock and cost cannot be negative.");
         var visible=Visible(type);
         Require(!visible.Contains(6)||!string.IsNullOrWhiteSpace(p.Batch),"Batch is required.");
@@ -157,6 +157,8 @@ public sealed partial class Store : IDisposable
         Require(p.Serial == "" || p.Stock == 0 || p.Stock == 1000, "One unit per serial.");
         Atomic(() =>
         {
+            bool pharmacy=Business.For(p.Kind, Legacy)==Business.Pharmacy;
+            if(pharmacy)EnsureMedicines();
             Require(One("select sku from items where sku<>@0 and (code=@0 or sku=nullif(@1,''))", p.Sku, p.Code) == "", "Conflicting SKU or barcode.");
             if (edit)
             {
@@ -168,6 +170,7 @@ public sealed partial class Store : IDisposable
             Exec(edit ? "update items set code=nullif(@1,''),name=@2,minimum=@4,expiry=@5,active=@7,data=@8 where sku=@0" :
             "insert into items values(@0,nullif(@1,''),@2,@3,@4,@5,nullif(@6,''),@7,@8)", p.Sku, p.Code, p.Name, p.Stock, p.Minimum, p.Expiry, p.Serial, p.Inactive ? 0 : 1, Pack(p));
             if (!edit) { Move(p.Sku, p.Stock, "Opening"); Journal("Opening " + p.Sku, "", "Stock", "Capital", Round(p.Stock * (decimal)p.Cost / 1000)); }
+            if(pharmacy)LinkMedicine(p,!edit);
             Audit("Catalog " + p.Sku);
         });
     }

@@ -20,6 +20,8 @@ public partial class MainWindow
         var fields = shortcuts.Select(k => new ComboBox { ItemsSource = choices, SelectedItem = k }).ToArray();
         var panel = Stack();
         for (int i = 0; i < fields.Length; i++) panel.Children.Add(Row("*,Auto", T(labels[i]), fields[i]));
+        panel.Children.Add(T("Billing payments", 16, true));
+        panel.Children.Add(T("Ctrl+1   Cash        Ctrl+2   UPI        Ctrl+3   Card\nCtrl+4   Full credit        Ctrl+5   Partial payment\nCtrl+6   More payment details"));
         panel.Children.Add(B("Reset defaults", () => { for (int i = 0; i < fields.Length; i++) fields[i].SelectedItem = standard[i]; }));
         Dialog("Keyboard shortcuts", () => { }, "Save", () =>
         {

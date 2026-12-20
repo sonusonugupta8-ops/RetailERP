@@ -12,7 +12,7 @@ public partial class MainWindow
     {
         if (!Shade.IsVisible) return Dismiss;
         var title = DialogTitle.Text;
-        var fields = Form.Children.ToArray();
+        var fields = (CatalogueBody.IsVisible ? CatalogueBody.Children : Form.Children).ToArray();
         var buttons = Actions.Children.ToArray();
         var previous = cancel;
         var wasLocked = locked;

@@ -27,10 +27,12 @@ public partial class MainWindow
         }
         q.TextChanged += (_, _) => Guard(() => { page = 0; Load(); });
         filter.SelectionChanged += (_, _) => Guard(() => { page = 0; Load(); });
-        Page.Content = Down("Auto,Auto,*,Auto", Row("*,Auto,Auto,Auto", q, filter, B("CSV", Import), B("＋ " + profile.Product, () => Product(null), true)), Row("*,100,105,66", T(profile.Product + " • " + profile.Column, 16, true), T("Available", 16, true), T("Rate", 16, true), T("")), new ScrollViewer { Content = rows }, Row("*,*", B("Previous", () => { page = Math.Max(0, page - 1); Load(); }), B("Next", () => { page++; Load(); }))); Load();
+        var medicines=B("Medicines",()=>MedicineCatalogue());
+        medicines.IsVisible=PharmacyEnabled;
+        Page.Content = Down("Auto,Auto,*,Auto", Row("*,Auto,Auto,Auto,Auto", q, filter, B("CSV", Import), medicines, B(profile==Business.Pharmacy?"＋ Add stock":"＋ " + profile.Product, () => Product(null), true)), Row("*,100,105,66", T(profile.Product + " • " + profile.Column, 16, true), T("Available", 16, true), T("Rate", 16, true), T("")), new ScrollViewer { Content = rows }, Row("*,*", B("Previous", () => { page = Math.Max(0, page - 1); Load(); }), B("Next", () => { page++; Load(); }))); Load();
     }
     static readonly string[] ProductLabels = new[] { "SKU • unique per lot / variant", "Barcode", "Product name", "Type", "Size / shade / style", "Unit", "Batch", "Expiry DD-MM-YYYY", "Serial / IMEI", "HSN", "GST %", "Rate ₹", "Cost ₹", "MRP ₹", "Opening stock", "Low stock threshold", "Brand, rack and other details", "Base units per pack / strip", "Category", "Brand", "Manufacturer", "Composition / strength", "Rack", "Colour / fabric", "Warranty", "Bulk threshold (base units)", "Bulk rate ₹", "Lot group ID", "Packs per box" };
-    void Product(Item? existing)
+    void Product(Item? existing, Medicine? seed=null)
     {
         var p = existing ?? new Item { Kind = DefaultType.Name, Unit = DefaultType.Unit };
         var labels = ProductLabels;
@@ -46,17 +48,41 @@ public partial class MainWindow
             fields[12].IsReadOnly=p.Stock>0;
         }
         var incl = new CheckBox { Content = "Rate includes GST", IsChecked = p.Inclusive }; var active = new CheckBox { Content = "Active", IsChecked = !p.Inactive };
-        var photo = Box("Photo file path • blank keeps existing");
+        var photo = Box("Photo path (optional)");
+        ToolTip.SetTip(photo,"Leave blank to keep the existing picture.");
         var remove = new CheckBox { Content = "Remove picture" };
-        var initial = existing == null ? DefaultType : TypeOf(p);
+        var initial = seed!=null ? Business.Pharmacy : existing == null ? DefaultType : TypeOf(p);
         var selector = new ComboBox { ItemsSource = Business.Types, SelectedItem = initial == Business.Mixed ? Business.General : initial };
-        bool fixedType = existing != null || profile != Business.Mixed;
-        var box = Stack(Row("*,*", T("Product type", 16, true), fixedType ? T(initial.Name+" (locked)") : selector)); box.Margin = new Avalonia.Thickness(0, 0, 12, 0);
+        bool fixedType = seed!=null || existing != null || profile != Business.Mixed;
+        var box = new EntryForm(fields[2]);
         var captions = labels.Select(x => T(x)).ToArray();
-        var controls = fields.Select((field, i) => Row("*,*", captions[i], i == 7 ? DateField(field) : field)).ToArray();
-        var extra = Stack();
-        foreach (int i in new[] { 2, 0, 5, 14, 12, 6, 8, 1, 4, 23, 7, 24, 20, 21, 22, 27, 18, 19, 17, 28, 15, 11, 13, 25, 26, 9, 10, 16 }) { if (i == 18) box.Children.Add(extra); box.Children.Add(controls[i]); }
-        box.Children.Add(Stack(incl, active, photo, remove));
+        var controls = fields.Select((field, i) => EntryField(captions[i], i == 7 ? DateField(field) : field)).ToArray();
+        var unitPicker = new MedicineUnitPicker(controls[5], fields[5]);
+        var dosage=Box("Form, route and release type",p.DosageForm??"");
+        var formRow=EntryField(T("Dosage form"),dosage);
+        void FillMedicine(Medicine m)
+        {
+            fields[2].Text=m.Name;fields[4].Text=m.Strength;fields[21].Text=m.Composition;
+            fields[5].Text=m.Unit;fields[20].Text=m.Manufacturer;dosage.Text=m.Form;
+            unitPicker.Refresh(true);
+            if(V(fields[0])=="")fields[0].Text="MED-"+Guid.NewGuid().ToString("N").Substring(0,12).ToUpperInvariant();
+        }
+        var tools=Stack(Row("*,*",B("Choose medicine",()=>MedicineCatalogue(FillMedicine),true),
+            B("＋ New medicine",()=>MedicineForm(FillMedicine,V(fields[2])))));
+        box.Children.Add(Row("Auto,*,Auto", T("Product type", 15, true), fixedType ? T(initial.Name+" (locked)") : selector, tools));
+        var extra = new Avalonia.Controls.Primitives.UniformGrid { Columns=4 };
+        var sections = new[]{
+            StockSection("Product details", controls[2],controls[4],formRow,controls[21],controls[20],controls[19],controls[18]),
+            StockSection("Identification",controls[0],controls[1],controls[6],controls[7],controls[8],controls[22],controls[27],controls[16]),
+            StockSection("Stock & packing",controls[5],controls[14],controls[17],controls[28],controls[15],controls[23],controls[24],
+                EntryField(T("Photo file"),photo),remove),
+            StockSection("Pricing & tax",controls[12],controls[11],controls[13],controls[9],controls[10],controls[25],controls[26],incl,active)
+        };
+        var columns = Row("*,*,*,*",sections);
+        columns.ColumnSpacing = 14;
+        box.Children.Add(columns);
+        box.Children.Add(extra);
+        box.Fit = height => FitStock(box,sections,height);
         var attributes = p.Attributes.ToDictionary(x => x.Name, x => Box(x.Name, x.Value), StringComparer.OrdinalIgnoreCase);
         var previous = initial;
         var pending = new System.Collections.Generic.Dictionary<Business, string[]>();
@@ -73,16 +99,24 @@ public partial class MainWindow
             }
             fields[3].Text = existing != null && type == initial && p.Kind != "" ? p.Kind : type.Name;
             previous = type;
+            unitPicker.Refresh(type==Business.Pharmacy);
+            tools.IsVisible=type==Business.Pharmacy && existing==null;
+            formRow.IsVisible=type==Business.Pharmacy;
             var visible = db.Visible(type);
             foreach (var i in optional) controls[i].IsVisible = visible.Contains(i);
+            if(type==Business.Pharmacy && existing==null)
+                controls[6].IsVisible=controls[7].IsVisible=true;
             for (int i = 0; i < fields.Length; i++)
             {
                 captions[i].Text = LabelFor(type, i);
                 fields[i].Watermark = LabelFor(type, i);
             }
+            captions[16].Text="Additional details";
             if (existing != null) captions[14].Text = "On hand • use Stock to adjust";
             else {
-                foreach(var i in new[]{0,2,5,6,8,12,14})captions[i].Text+=" *";
+                foreach(var i in new[]{0,2,5,6,8,12,14})
+                    if(i!=5 || type!=Business.Pharmacy)captions[i].Text+=" *";
+                if(type==Business.Pharmacy)captions[7].Text+=" *";
                 fields[5].Watermark="e.g. "+type.Unit;
                 fields[14].Watermark="Enter quantity or 0";
                 fields[12].Watermark="Cost per unit or 0";
@@ -91,24 +125,37 @@ public partial class MainWindow
             foreach (var name in db.Fields(type))
             {
                 if (!attributes.TryGetValue(name, out var value)) attributes[name] = value = Box(name);
-                if (!customRows.TryGetValue(name, out var row)) customRows[name] = row = Row("*,*", T(name), value);
+                if (!customRows.TryGetValue(name, out var row)) customRows[name] = row = EntryField(T(name), value);
+                row.Margin = new Avalonia.Thickness(0,0,10,4);
                 extra.Children.Add(row);
             }
+            extra.IsVisible = extra.Children.Count>0;
+            box.Fit(Bounds.Height);
         }
         selector.SelectionChanged += (_, _) => Guard(Update); Update();
+        if(seed!=null)FillMedicine(seed);
         string F(int i) => V(fields[i]);
-        Dialog(existing == null ? "Add product" : "Edit product", () => { }, "Save", () =>
+        Dialog(existing==null ? initial==Business.Pharmacy?"Add medicine stock":"Add product" : "Edit product", PreviousDialog(), "Save", () =>
         {
             if(existing==null){
                 foreach(var i in new[]{2,0,5,14,12,6,8}){
+                    if(i==5 && previous==Business.Pharmacy)continue;
                     if(controls[i].IsVisible&&F(i)==""){
-                        fields[i].Focus();fields[i].BringIntoView();
+                        Control target = i==5 ? unitPicker.FocusTarget : fields[i];
+                        target.Focus();target.BringIntoView();
                         throw new InvalidOperationException(LabelFor(previous,i)+" is required.");
                     }
                 }
             }
             var image = remove.IsChecked == true ? "" : V(photo) == "" ? null : Thumbnail(V(photo));
             var product = new Item { Attributes = attributes.Where(x => V(x.Value) != "" && (existing != null || extra.Children.Contains(customRows[x.Key]))).Select(x => new AttributeValue { Name = x.Key, Value = V(x.Value) }).ToList(), Sku = F(0), Code = F(1), Name = F(2), Kind = F(3), Variant = F(4), Unit = F(5), Batch = F(6), Expiry = IndianDates.Store(F(7)), Serial = F(8), Hsn = F(9), Tax = Parse(F(10)), Rate = Parse(F(11)), Cost = Parse(F(12)), Mrp = Parse(F(13)), Stock = Parse(F(14), 1000), Minimum = Parse(F(15), 1000), Details = F(16), PackSize = Parse(F(17), 1), Category = F(18), Brand = F(19), Manufacturer = F(20), Composition = F(21), Rack = F(22), Color = F(23), Warranty = F(24), BulkQty = Parse(F(25), 1000), BulkRate = Parse(F(26)), LotGroup = F(27), PacksPerBox = Parse(F(28), 1), Inclusive = incl.IsChecked == true, Inactive = active.IsChecked != true };
+            if(previous==Business.Pharmacy){
+                product.DosageForm=V(dosage)==""?null:V(dosage);
+                if(existing==null){
+                    Require(product.Batch!=""&&string.CompareOrdinal(product.Expiry,Store.Today)>=0,
+                        "Enter a batch and a valid, unexpired date.");
+                }
+            }
             if(existing==null)db.ValidateNew(product);
             ConfirmChange(existing == null ? "Add product to inventory?" : "Save product changes?",
                 Describe(product) + "\nSKU " + product.Sku + "\nStock " + N(product.Stock, 1000) + " " + product.Unit + "\nSelling price " + Money(product.Rate),

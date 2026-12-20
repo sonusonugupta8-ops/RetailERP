@@ -56,3 +56,5 @@ Serialize acceptance per shop. Compare the cursor and the exact event history. A
 Only a matching receipt advances the local cursor and removes that page, in one transaction. Cancellation leaves the page available for replay. Network failures and invalid replies persist a retry delay from 5 seconds up to 15 minutes. **Retry now** bypasses that delay.
 
 Before production use, implement Django authentication, durable staging, replay checks and reconciliation. Test against a real server before enabling uploads. Bidirectional sync will also need inbound validation and rules for concurrent stock, invoice numbers and ledger postings.
+
+The optional pharmacy catalogue adds medicines and medicine_lots. The former sends the ID and six labelled fields. The latter links each SKU to a medicine ID. The medicine_notes table queues optional description and side_effects text keyed by medicine ID. Empty strings clear saved notes. Search keys are local and availability is calculated from inventory. Catalogue writes and lot links participate in the same transactional queue as other shop changes.

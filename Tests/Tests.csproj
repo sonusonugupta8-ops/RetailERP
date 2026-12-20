@@ -5,5 +5,6 @@
 <PlatformTarget Condition="'$(TargetFramework)'=='net48'">x86</PlatformTarget>
 <OutputType>Exe</OutputType><LangVersion>latest</LangVersion>
 </PropertyGroup>
+<ItemGroup Condition="'$(TargetFramework)'=='net48'"><Reference Include="System.IO.Compression"/></ItemGroup>
 <ItemGroup><ProjectReference Include="../RetailERP.csproj"/></ItemGroup>
 </Project>

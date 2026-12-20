@@ -46,7 +46,7 @@ public sealed class Business
     public static string Join(params string[] parts) => string.Join(" · ", parts.Where(x => !string.IsNullOrWhiteSpace(x)));
     public string Summary(Item p)
     {
-        if (this == Pharmacy) return Join(p.Batch, IndianDates.Display(p.Expiry), p.Unit);
+        if (this == Pharmacy) return Join(p.Variant, p.DosageForm??"", p.Batch, IndianDates.Display(p.Expiry), p.Unit);
         if (this == Electronics) return Join(p.Variant, p.Serial, p.Warranty);
         if (this == Wholesale) return Join(p.Variant, p.PackSize + " × " + p.Unit);
         if (this == Grocery || this == Hardware) return Join(p.Variant, p.Unit, p.Batch);

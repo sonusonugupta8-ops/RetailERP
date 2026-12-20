@@ -3,6 +3,7 @@ using System.IO;
 using Avalonia.Controls;
 using Avalonia.Input;
 using Avalonia.VisualTree;
+using Avalonia.LogicalTree;
 using System.Linq;
 using RetailERP.Models;
 using System.Threading.Tasks;
@@ -95,7 +96,7 @@ public partial class MainWindow
             foreach (var t in Business.Types)
             {
                 kinds.SelectedItem = t;
-                var labels = panel.Children.OfType<Grid>().Where(g => g.IsVisible).Select(g => ((TextBlock)g.Children[0]).Text).ToArray();
+                var labels = panel.GetLogicalDescendants().OfType<Grid>().Where(g => g.IsVisible && g.Children.FirstOrDefault() is TextBlock).Select(g => ((TextBlock)g.Children[0]).Text).ToArray();
                 if (labels.Contains("Batch *") != t.Optional.Contains(6) || labels.Contains("Serial / IMEI *") != (t == Business.Electronics)) throw new Exception("Unexpected fields for " + t.Name);
                 if (t == Business.Pharmacy || t == Business.Clothing || t == Business.Grocery) await Shot(t.Name.Split(' ')[0] + "-form");
             }
@@ -110,7 +111,7 @@ public partial class MainWindow
             Product(null);
             panel = (StackPanel)Form.Children[0];
             kinds = (ComboBox)((Grid)panel.Children[0]).Children[1]; kinds.SelectedItem = Business.Custom;
-            var inputs = panel.Children.OfType<Grid>().SelectMany(x => x.Children.OfType<TextBox>()).ToList();
+            var inputs = panel.GetLogicalDescendants().OfType<TextBox>().ToList();
             inputs.Single(x => x.Watermark == "SKU").Text = "CUSTOM-1";
             inputs.Single(x => x.Watermark == "Item name").Text = "Custom item";
             inputs.Single(x=>x.Watermark=="e.g. pc").Text="pc";
@@ -118,7 +119,7 @@ public partial class MainWindow
             Submit();
             if(Error.Text!="Opening stock is required."||db.Search().Count!=0)throw new Exception("Blank opening stock accepted "+Error.Text);
             inputs.Single(x=>x.Watermark=="Enter quantity or 0").Text="0";
-            panel.Children.OfType<StackPanel>().SelectMany(x => x.Children.OfType<Grid>()).SelectMany(g => g.Children.OfType<TextBox>()).Single(x => x.Watermark == "Pattern").Text = "Stripes";
+            inputs.Single(x => x.Watermark == "Pattern").Text = "Stripes";
             ((Button)Actions.Children.Last()).RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
             if (DialogTitle.Text != "Add product to inventory?" || db.One("select count(*) from items") != "0") throw new Exception("Premature inventory save");
             ((Button)Actions.Children.First()).RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
@@ -160,13 +161,29 @@ public partial class MainWindow
             Press(this,Key.Escape);
             if(DialogTitle.Text!="Keyboard review")throw new Exception("Esc did not restore the previous dialog");
             Press(this,Key.Escape);
+            void PaymentKeyPress(Key key)
+            {
+                var current = search;
+                current.RaiseEvent(new KeyEventArgs { Key=key,KeyModifiers=KeyModifiers.Control,RoutedEvent=KeyDownEvent });
+                current.RaiseEvent(new KeyEventArgs { Key=key,KeyModifiers=KeyModifiers.Control,RoutedEvent=KeyUpEvent });
+            }
             await Shot("Customer-credit");
-            ClickPage("Full credit");Press(this,Key.Escape);
+            PaymentKeyPress(Key.D2);
+            if(Cart.Method!="UPI")throw new Exception("UPI shortcut failed");
+            PaymentKeyPress(Key.NumPad3);
+            if(Cart.Method!="Card")throw new Exception("Card shortcut failed");
+            PaymentKeyPress(Key.D1);
+            if(Cart.Method!="Cash")throw new Exception("Cash shortcut failed");
+            PaymentKeyPress(Key.D4);
+            if(!Shade.IsVisible)throw new Exception("Credit shortcut failed");
+            PaymentKeyPress(Key.D2);
+            if(Cart.Method!="Cash")throw new Exception("Payment changed under dialog");
+            Press(this,Key.Escape);
             if(Shade.IsVisible || Cart.Credit!=0)throw new Exception("Esc changed the tender");
-            Tender(1);Press(this,Key.Enter);
+            PaymentKeyPress(Key.D4);Press(this,Key.Enter);
             if(Cart.Credit!=5000||Cart.PaidNow!=0)throw new Exception("Full credit failed "+Error.Text);
             await Task.Delay(150);
-            ClickPage("Partial payment");
+            PaymentKeyPress(Key.NumPad5);
             var paidNow=Form.GetVisualDescendants().OfType<TextBox>().Single(t=>t.Watermark=="Paid now");
             paidNow.Text="65";Press(paidNow,Key.Enter);
             if(!Shade.IsVisible||Error.Text==""||Cart.Credit!=5000)throw new Exception("Enter bypassed payment validation");
@@ -177,7 +194,11 @@ public partial class MainWindow
             ClickPage("Full payment");Submit();
             if(Cart.Credit!=0||Cart.PaidNow!=-1)throw new Exception("Full payment failed");
             Tender(1);Submit();customerSearch=CustomerSearch();Press(customerSearch,Key.Enter);
-            Tender();await Shot("Walk-in-payment");
+            PaymentKeyPress(Key.D4); PaymentKeyPress(Key.D5);
+            if(Shade.IsVisible||Cart.Credit!=0)throw new Exception("Walk-in shortcut bypass");
+            PaymentKeyPress(Key.D6);
+            if(!Shade.IsVisible)throw new Exception("More shortcut failed");
+            await Shot("Walk-in-payment");
             if(Cart.Credit!=0||Cart.PaidNow!=-1||Form.GetVisualDescendants().OfType<TextBlock>().Any(t=>t.Text?.ToLowerInvariant().Contains("credit")==true))
                 throw new Exception("Walk-in credit leaked");
             Dismiss();
@@ -192,6 +213,7 @@ public partial class MainWindow
             customerSearch=CustomerSearch();customerSearch.Text="Sa";Press(customerSearch,Key.Down);Press(customerSearch,Key.Enter);
             await Task.Delay(150);
             if(Cart.Customer!="Sahil"||(IsActive&&!search.IsFocused))throw new Exception("Return to billing failed");
+            PaymentKeyPress(Key.D1);
             Press(search,Key.F12);Press((Button)Actions.Children.Last(),Key.Enter);
             for (int n = 0; n < 200 && busy; n++) await Task.Delay(100);
             Press((Button)Actions.Children.Last(),Key.Enter);
@@ -223,6 +245,134 @@ public partial class MainWindow
             ((Button)Actions.Children.First()).RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
             ClickPage("Review purchase");Press(this,Key.Enter);
             if(db.Find("TAB").Stock!=20000||db.Outstanding("Test supplier",true).Where(x=>x.Reference=="ST-101").Sum(x=>x.Due)!=14950)throw new Exception("Purchase ledger failed "+Error.Text);
+            Go(2);
+            var sample=new Medicine{Name="Example A",Strength="25 mg",Unit="tablet",Composition="Example ingredient",Form="Oral tablet"};
+            db.AddMedicines(new[]{sample});
+            var template=Path.Combine(dir,"Medicine-template.xlsx");
+            MedicineWorkbook.Template(template);
+            if(!File.Exists("Medicine-template.xlsx"))File.Copy(template,"Medicine-template.xlsx");
+            db.AddMedicines(Enumerable.Range(1,26).Select(i=>new Medicine{
+                Name="Sample "+i.ToString("00"), Strength=(i*5)+" mg", Form="Oral tablet",
+                Manufacturer="Example Labs", Composition="Ingredient "+i, Unit="tablet"}).ToArray());
+            MedicineCatalogue();await Shot("Medicines");
+            void CheckCatalogue(){
+                if(!CatalogueBody.IsVisible || Math.Abs(DialogPanel.Bounds.Width-Bounds.Width)>1 ||
+                    Math.Abs(DialogPanel.Bounds.Height-Bounds.Height)>1) throw new Exception("Catalogue does not fill window");
+            }
+            CheckCatalogue();
+            RequestedThemeVariant=Avalonia.Styling.ThemeVariant.Dark;
+            await Shot("Medicines-dark");RequestedThemeVariant=Avalonia.Styling.ThemeVariant.Light;
+            var nextPage=CatalogueBody.GetVisualDescendants().OfType<Button>().Single(x=>x.Content?.ToString()=="Next");
+            nextPage.RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
+            if(nextPage.IsEnabled)throw new Exception("Catalogue pagination failed");
+            MedicineExcel();await Shot("Medicine-import");
+            if(DialogPanel.Bounds.Width>511)throw new Exception("Excel dialog did not return to normal size");
+            Press(this,Key.Escape);await Task.Delay(200);CheckCatalogue();
+            Press(this,Key.Escape);
+            if(Shade.IsVisible||tab!=2)throw new Exception("Catalogue exit failed");
+            using (var archive = new System.IO.Compression.ZipArchive(File.Open(template,FileMode.Open),System.IO.Compression.ZipArchiveMode.Update))
+            {
+                var sheet = archive.GetEntry("xl/worksheets/sheet1.xml")!;
+                using var stream = sheet.Open();
+                stream.SetLength(0);
+                using var xml = new StreamWriter(stream);
+                xml.Write("<worksheet><sheetData><row r='1'><c r='A1' t='inlineStr'><is><t>Name</t></is></c></row>");
+                for(int i=2;i<=3001;i++) xml.Write($"<row r='{i}'><c r='A{i}' t='inlineStr'><is><t>Zeta {i}</t></is></c></row>");
+                xml.Write("<row r='3002'><c r='A3002' t='e'/></row></sheetData></worksheet>");
+            }
+            MedicineCatalogue();MedicineExcel();
+            Form.GetLogicalDescendants().OfType<TextBox>().Single().Text=template;
+            Submit();
+            for(int i=0;i<100 && importState!="review";i++)await Task.Delay(50);
+            if(importState!="review")throw new Exception("Import preview failed "+importJob?.Error);
+            await Shot("Import-review");
+            Submit();
+            if(Shade.IsVisible || !IsEnabled || !Shell.IsEnabled)throw new Exception("Import blocked navigation");
+            Go(1);
+            var activeImport=importJob!;
+            await Shot("Import-billing");
+            await activeImport.Completion;
+            if(tab!=1 || Shade.IsVisible || activeImport.Added!=3000 || activeImport.Failed!=1)throw new Exception("Background import interrupted billing "+activeImport.Error);
+            ImportStatus.RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
+            await Shot("Import-results");Submit();
+            if(ImportStatus.IsVisible || Shade.IsVisible)throw new Exception("Could not dismiss results");
+            Go(2);
+            void CheckFullForm(){
+                if (Math.Abs(DialogPanel.Bounds.Width-Bounds.Width)>1 || Math.Abs(DialogPanel.Bounds.Height-Bounds.Height)>1 ||
+                    DialogScroll.Extent.Height > DialogScroll.Viewport.Height+1)
+                    throw new Exception(DialogTitle.Text+" does not fit "+Bounds+" form "+DialogScroll.Extent+" viewport "+DialogScroll.Viewport);
+            }
+            MedicineForm(m=>Product(null,m),"Name only");
+            await Shot("Name-only");CheckFullForm();Submit();await Task.Delay(150);
+            UnitPicker().SelectedItem="tablet";UnitPicker().SelectedItem="Not specified";
+            StockInput("Batch").Text="M01";StockInput("Expiry DD-MM-YYYY").Text="01-01-2099";
+            StockInput("Enter quantity or 0").Text="2";StockInput("Cost per unit or 0").Text="0";
+            Submit();
+            if(DialogTitle.Text!="Add product to inventory?")throw new Exception("Optional medicine fields required "+Error.Text);
+            Submit();
+            var basicMedicine=db.Medicines("Name only").Single();
+            if(basicMedicine.Available!=2000||basicMedicine.Unit!="")throw new Exception("Optional medicine stock failed");
+            MedicineCatalogue();
+            var query=CatalogueBody.Children.OfType<CatalogueView>().Single().Search;
+            query.Text="Name only";Press(query,Key.Enter);
+            await Task.Delay(180);
+            Form.GetVisualDescendants().OfType<Button>().Single(b=>b.Content?.ToString()=="Edit medicine")
+                .RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
+            await Task.Delay(160);
+            var editInputs=Form.GetLogicalDescendants().OfType<TextBox>().ToArray();
+            if(editInputs[0].Text!="Name only")throw new Exception("Edit name not prefilled");
+            editInputs[1].Text="10 mg";editInputs[2].Text="Sample ingredient";editInputs[3].Text="Oral tablet";
+            editInputs[6].Text="Edited description";editInputs[7].Text="Edited note";
+            UnitPicker().SelectedItem="tablet";
+            await Shot("Medicine-edit");CheckFullForm();Submit();
+            if(DialogTitle.Text!="Update medicine?"||db.Medicines("Name only").Single().Complete)throw new Exception("Medicine edit review failed");
+            Press(this,Key.Escape);Submit();Submit();
+            var edited=db.Medicines("Name only").Single();
+            if(edited.Description!="Edited description"||edited.SideEffects!="Edited note"||!edited.Complete||edited.Id!=basicMedicine.Id||edited.Available!=2000)throw new Exception("Medicine edit failed "+Error.Text);
+            Dismiss();
+            Product(null,sample);await Task.Delay(150);
+            TextBox StockInput(string hint)=>Form.GetVisualDescendants().OfType<TextBox>().Single(t=>t.Watermark==hint);
+            ComboBox UnitPicker()=>Form.GetVisualDescendants().OfType<ComboBox>().Single(x=>x.PlaceholderText=="Unit (optional)");
+            if(UnitPicker().SelectedItem?.ToString()!="tablet")throw new Exception("Stock unit not prefilled");
+            UnitPicker().SelectedItem="Other…";
+            var customUnit=StockInput("e.g. tablet");
+            if(!customUnit.IsVisible)throw new Exception("Custom unit not available");
+            customUnit.Text="cartridge";
+            UnitPicker().SelectedItem="vial";
+            if(customUnit.IsVisible||customUnit.Text!="vial")throw new Exception("Stock unit selection failed");
+            StockInput("Batch").Text="EX001";
+            StockInput("Enter quantity or 0").Text="25";StockInput("Cost per unit or 0").Text="5";
+            StockInput("Expiry DD-MM-YYYY").Text="01-01-2099";
+            Form.GetVisualDescendants().OfType<Button>().Single(b=>b.Content?.ToString()=="＋ New medicine")
+                .RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
+            await Task.Delay(150);
+            var entry=Form.GetLogicalDescendants().OfType<TextBox>().ToArray();
+            string[] sampleData={"Example B","25 mg","Example ingredient","Oral tablet","tablet","Example Labs","Sample product description","Example side effect note"};
+            for(int i=0;i<sampleData.Length;i++)if(i!=4)entry[i].Text=sampleData[i];
+            UnitPicker().SelectedItem="capsule";
+            if(entry[4].Text!="capsule")throw new Exception("Medicine unit choice failed");
+            UnitPicker().SelectedItem="tablet";
+            await Shot("New-medicine");CheckFullForm();Submit();await Shot("Medicine-stock");CheckFullForm();
+            Width=790;Height=560;await Shot("Stock-compact");CheckFullForm();
+            Width=1366;Height=768;await Shot("Stock-wide");CheckFullForm();
+            Width=1024;Height=680;await Task.Delay(200);
+            if(UnitPicker().SelectedItem?.ToString()!="tablet"||StockInput("Manufacturer").Text!="Example Labs")throw new Exception("Inline medicine details did not update");
+            if(StockInput("Batch").Text!="EX001"||StockInput("Medicine name").Text!="Example B")throw new Exception("Inline medicine lost input");
+            Submit();
+            if(DialogTitle.Text!="Add product to inventory?"||db.Medicines("Example B").Single().Available!=0)throw new Exception("Medicine stock before review "+Error.Text);
+            Submit();
+            if(db.Medicines("",0,sample).Single().Available!=25000)throw new Exception("Medicine stock not received "+Error.Text);
+            MedicineCatalogue();
+            var noteQuery=CatalogueBody.Children.OfType<CatalogueView>().Single().Search;
+            noteQuery.Text="Example B";Press(noteQuery,Key.Enter);await Shot("Medicine-details");
+            foreach(var note in sampleData.Skip(6))
+                if(!Form.GetLogicalDescendants().OfType<TextBlock>().Any(t=>t.Text==note))throw new Exception("Missing medicine note");
+            Dismiss();
+            MedicineCatalogue(null,sample);await Shot("Composition-matches");Dismiss();
+            Go(1);search.Text="Example B";await Task.Delay(450);
+            ClickPage("Compare");
+            if(DialogTitle.Text!="Composition matches"||Cart.Lines.Count!=0)throw new Exception("Comparison affected cart");
+            Dismiss();
             Go(6);SyncPanel();
             if(!Shade.IsVisible||db.PendingChanges==0)throw new Exception("Missing sync status");
             await Shot("Sync-status");Dismiss();

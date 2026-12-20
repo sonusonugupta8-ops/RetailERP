@@ -37,8 +37,11 @@ public partial class MainWindow
             var matches = db.Search(term);
             foreach (var p in matches)
             {
-                var unit = B(Describe(p) + "   •   " + p.Sku + "    " + Money(p.Rate) + "    Stock " + N(p.Stock, 1000) + "   " + IndianDates.Display(p.Expiry), () => Add(p));
+                var unit = B(Describe(p) + "   •   " + p.Sku + "    " + Money(p.Rate) + "    Stock " + N(p.Stock, 1000) + (TypeOf(p)==Business.Pharmacy ? "" : "   " + IndianDates.Display(p.Expiry)), () => Add(p));
                 selection.Add(unit);
+                Control result=unit;
+                if(TypeOf(p)==Business.Pharmacy && Services.Medicine.From(p).Complete)
+                    result=Row("*,Auto",unit,B("Compare",()=>MedicineCatalogue(null,Services.Medicine.From(p))));
                 if (p.LotGroup != "" || p.PacksPerBox > 1)
                 {
                     var choose = B("Units / lots", () =>
@@ -52,9 +55,9 @@ public partial class MainWindow
                             if (p.LotGroup != "") db.Allocate(Cart, p, n); else Cart.Add(p, n); RefreshCart();
                         }, qty, scale, T(p.LotGroup == "" ? "Selected SKU" : "Earliest expiry first across matching lots"));
                     });
-                    results.Children.Add(Row("*,Auto", unit, choose)); continue;
+                    results.Children.Add(Row("*,Auto", result, choose)); continue;
                 }
-                results.Children.Add(p.PackSize > 1 ? Row("*,Auto", unit, B("Pack × " + p.PackSize, () => { Cart.AddPack(p, 1); RefreshCart(); })) : unit);
+                results.Children.Add(p.PackSize > 1 ? Row("*,Auto", result, B("Pack × " + p.PackSize, () => { Cart.AddPack(p, 1); RefreshCart(); })) : result);
             }
             if (matches.Count == 0) results.Children.Add(B("No matches   ·   Add product", () => Product(null)));
             popup.IsVisible = true;
@@ -134,10 +137,13 @@ public partial class MainWindow
                 row.MinHeight = compact ? 32 : 60; return new Border { Child = row, BorderThickness = new Thickness(0, 0, 0, 1), BorderBrush = Brush.Parse("#5098A9BE") };
             })
         };
-        var add = Row("*,Auto,Auto", B("＋   Add item", () => { Match(); FocusSearch(); }), B("Held / quotes", Held), B("Clear", Clear));
-        Button Pay(string m) => B(m, () => { Cart.Method = m; Cart.ResetTender(); RefreshCart(); }, Cart.Method == m && Cart.Credit == 0);
-        var pay = Stack(T("Payment method", 16, true), Row("*,*,*,*", Pay("Cash"), Pay("UPI"), Pay("Card"), B("More", () => Tender())), T(PaymentSummary()));
-        if (canCredit) pay.Children.Insert(2, PaymentModes(Cart.Credit==0?0:Cart.Credit==Cart.Total?1:2, account.Available, mode=>Tender(mode)));
+        var catalogue=B("Medicines",()=>MedicineCatalogue());
+        catalogue.IsVisible=PharmacyEnabled;
+        var add = Row("*,Auto,Auto,Auto", B("＋   Add item", () => { Match(); FocusSearch(); }), catalogue,B("Held / quotes", Held), B("Clear", Clear));
+        Button Pay(string m, int key) => PaymentKey(B(m, () => { Cart.Method = m; Cart.ResetTender(); RefreshCart(); }, Cart.Method == m && Cart.Credit == 0), key);
+        var pay = Stack(T("Payment method", 16, true), Row("*,*,*,*", Pay("Cash",1), Pay("UPI",2), Pay("Card",3), PaymentKey(B("More", () => Tender()),6)), T(PaymentSummary()));
+        pay.Spacing = 5;
+        if (canCredit) pay.Children.Insert(2, PaymentModes(Cart.Credit==0?0:Cart.Credit==Cart.Total?1:2, account.Available, mode=>Tender(mode), billing:true));
         var sum = Stack(Row("*,Auto", T("Subtotal"), Right(Money(Cart.Gross))), Row("*,Auto", B("Discount   " + Hint(Key.F6), Discount), Right("−" + Money(Cart.Discount))), Row("*,Auto", T("GST in total"), Right(Money(Cart.Tax))), Row("*,Auto", T("Total", 23, true), T(Money(Cart.Total), 27, true)));
         var bottom = Row("1.25*,20,*", pay, new Separator { Width = 1, Height = 125 }, sum);
         var footer = Row("*,*,1.65*", B("Ⅱ   Hold    " + Hint(Key.F4), Hold), B("Print    " + Hint(Key.F8), () => Preview(Cart)), B("✓   Complete sale    " + Hint(Key.F10), Checkout, true)); footer.Height = 50; foreach (var c in footer.Children.OfType<Button>()) { c.Height = 48; c.FontSize = 16; }

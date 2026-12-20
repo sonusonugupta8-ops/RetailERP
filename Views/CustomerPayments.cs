@@ -2,12 +2,59 @@ using System;
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Media;
+using Avalonia.Input;
+using Avalonia.Interactivity;
+using System.Collections.Generic;
 using static RetailERP.Models.Basket;
 
 namespace RetailERP.Views;
 
 public partial class MainWindow
 {
+    // Only the active billing screen registers buttons. Modal dialogs keep their own keyboard handling.
+    readonly Dictionary<int, Button> paymentKeys = new();
+
+    Button PaymentKey(Button button, int number)
+    {
+        paymentKeys[number] = button;
+        var hint = "Ctrl+" + number;
+        ToolTip.SetTip(button, button.Content + "   " + hint);
+        var title = T(button.Content?.ToString() ?? "", 13, true);
+        var key = T(hint, 12);
+        title.HorizontalAlignment = key.HorizontalAlignment = Avalonia.Layout.HorizontalAlignment.Center;
+        button.Padding = new Thickness(3, 4);
+        button.Content = new StackPanel { Children = { title, key } };
+        return button;
+    }
+
+    bool TryPaymentKey(KeyEventArgs e)
+    {
+        if (tab != 1 || e.KeyModifiers != KeyModifiers.Control) return false;
+        int number = e.Key switch
+        {
+            Key.D1 or Key.NumPad1 => 1,
+            Key.D2 or Key.NumPad2 => 2,
+            Key.D3 or Key.NumPad3 => 3,
+            Key.D4 or Key.NumPad4 => 4,
+            Key.D5 or Key.NumPad5 => 5,
+            Key.D6 or Key.NumPad6 => 6,
+            _ => 0
+        };
+        if (number == 0) return false;
+        e.Handled = true;
+        if (!paymentKeys.TryGetValue(number, out var button) || !button.IsEffectivelyVisible) return true;
+        if (Status.Text == "Press Enter to apply")
+        {
+            Guard(() => Require(false, "Press Enter in the quantity field before choosing payment."));
+            return true;
+        }
+        if (button.IsEffectivelyEnabled)
+            button.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        else if (number == 4 && Cart.Total > 0)
+            Guard(() => Require(false, "Full credit exceeds the available limit. Use Ctrl+5 for partial payment."));
+        return true;
+    }
+
     Control CreditStrip((long Limit, long Outstanding, long Available) account, bool compactLabels = false)
     {
         string gap = compactLabels ? "\n" : "  ";
@@ -22,7 +69,7 @@ public partial class MainWindow
         };
     }
 
-    Grid PaymentModes(int selected, long available, Action<int> pick)
+    Grid PaymentModes(int selected, long available, Action<int> pick, bool billing = false)
     {
         Button Option(string label, int index, bool enabled)
         {
@@ -30,7 +77,7 @@ public partial class MainWindow
             button.Padding = new Thickness(4, 8);
             button.FontSize = 13;
             button.IsEnabled = enabled;
-            return button;
+            return billing && index > 0 ? PaymentKey(button, index + 3) : button;
         }
         return Row("*,*,1.25*", Option("Full payment", 0, true),
             Option("Full credit", 1, Cart.Total > 0 && Cart.Total <= available),

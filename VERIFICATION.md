@@ -68,3 +68,20 @@ Synthetic desktop checks select a customer with a ₹1,000 limit, apply full cre
 ## Keyboard billing
 
 The desktop capture exercises routed Avalonia key events in a synthetic shop. It checks barcode entry, quantity editing, payment validation, repeated Enter, cancelling review, product and customer selection with both arrow keys, empty matches, partial barcode protection, customer cancellation and keyboard checkout using a remapped completion key. These are simulated keystrokes. A physical barcode scanner was not used.
+
+## Medicines
+
+Both Windows Release targets passed the synthetic medicine tests. The workbook tests generate XLSX fixtures with shared and inline text, check invalid row reporting and repeat import. SQLite checks cover separate catalogue and stock, duplicates, exact matching, expiry, sales, reopening and indexing existing stock. Desktop capture checks creating a medicine inside an unfinished stock form, retaining the batch and quantity, confirming stock, displaying matches and opening Compare from billing without changing the cart. A populated workbook from Microsoft Excel, the native file picker, a production-scale catalogue and clinical validation were not tested.
+
+### Editing medicines
+
+The catalogue tests cover editing a name-only import, retaining the same ID, updating two linked batches, preserving a previous sale and current prices, ignoring a repeated name-only import, rejecting a duplicate identity or stale edit and locking a populated unit once batches exist. The desktop test uses the catalogue, opens Edit medicine, fills missing details, cancels the review, confirms and checks stock and catalogue identity.
+
+Medicine notes — Release builds, isolated desktop checks and service suites passed on net48 and net10.0. Checked creation, editing, detail display, workbook import, reopening, multiline updates, duplicate import retention and clearing. Checked the generated workbook headers without launching Excel.
+
+### Streaming medicine imports
+
+Release builds and desktop capture checks passed for net10.0 and net48. Generated workbooks of 61,366,409 and 47,823,619 bytes imported 16,000 medicines with shared strings indexed on disk. Each large test posted a sale before the import completed and checked duplicates, invalid row reports, stock and balanced accounts. Observed process peak working sets were below 200 MiB in these synthetic runs, including workbook generation. This does not establish performance on every 4 GB computer.
+
+Medicine tests also exercise cancellation before confirmation, cancellation after committed batches, retry without duplicate records, preserving notes and existing batches. Desktop checks cover preview, confirmation, background navigation to billing and result display on both frameworks. Workbook reading uses temporary files and saving uses independent batches of 100. Cancelling keeps committed batches. Reports remain in the shop folder. The actual customer 42 MB workbook and native Save report picker were not exercised. New limits are 200 MiB compressed and 2 GiB per worksheet/shared string XML part.
+Final full regression suites passed on both net10.0 and net48. Logs are Tests/bin/Release/regression-net10.log and regression-net48.log. Final Release build completed with zero warnings and errors.

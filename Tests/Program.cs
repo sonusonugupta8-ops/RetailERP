@@ -5,6 +5,16 @@ using RetailERP.Models;
 using RetailERP.Services;
 using static RetailERP.Models.Basket;
 var dir = Directory.CreateDirectory(Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString())).FullName;
+if (args.Contains("--large-import") || args.Contains("--medicines"))
+{
+    try
+    {
+        if (args.Contains("--medicines")) MedicineTests.Run(dir);
+        MedicineImportTests.Run(dir,args.Contains("--large-import"));
+    }
+    finally { Directory.Delete(dir,true); }
+    return;
+}
 var path = Path.Combine(dir, "test.db");
 void Check(bool ok) => Require(ok, "Assertion failed");
 void Reject(Action a) { try { a(); } catch (InvalidOperationException) { return; } throw new Exception("Accepted invalid operation"); }
@@ -251,5 +261,7 @@ using(var s=new Store(Path.Combine(dir,"tenders.db"))){
     var denied=new Basket{Customer="Sahil",PaidNow=0};denied.Add(s.Find("C"));Reject(()=>s.Post(denied));
     Console.WriteLine("Customer limits, partial payments, draft changes, repayments and credit restrictions passed");
 }
+MedicineTests.Run(dir);
+MedicineImportTests.Run(dir,false);
 SyncTests.Run(dir);
 Directory.Delete(dir, true);

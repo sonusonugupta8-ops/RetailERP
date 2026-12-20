@@ -119,7 +119,7 @@ public partial class MainWindow
             medicine.IsVisible = TypeOf(p) == Business.Pharmacy;
             batch.Text = p.Batch; expiry.Text = IndianDates.Display(p.Expiry);
             factors.Clear(); factors.Add(1);
-            var labels = new List<string> { p.Unit };
+            var labels = new List<string> { p.Unit == "" ? "Unit" : p.Unit };
             if (p.PackSize > 1)
             {
                 factors.Add(p.PackSize);
