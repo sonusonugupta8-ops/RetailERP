@@ -133,7 +133,7 @@ public partial class MainWindow
                     label = Row("Auto,*", Picture(p.Sku, art), title);
                 }
                 var remove = B("×", () => { Cart.Lines.Remove(l); if (Cart.Gross < Cart.Discount) Cart.Discount = 0; RefreshCart(); }); ToolTip.SetTip(remove, "Remove " + p.Name);
-                var row = Row(widths, label, T(TypeOf(p).Summary(p)), Row("40,*,40", B("−", () => Set(l.Qty - 1000)), qty, B("+", () => Set(l.Qty + 1000))), Right(Money(l.Rate)), Right(Money(l.Gross)), remove);
+                var row = Row(widths, label, T(TypeOf(p).Summary(p)), Stack(Row("40,*,40", B("−", () => Set(l.Qty - 1000)), qty, B("+", () => Set(l.Qty + 1000))), B("Free " + N(l.FreeQty,1000), () => FreeQuantity(l))), Right(Money(l.Rate)), Right(Money(l.Gross)), remove);
                 row.MinHeight = compact ? 32 : 60; return new Border { Child = row, BorderThickness = new Thickness(0, 0, 0, 1), BorderBrush = Brush.Parse("#5098A9BE") };
             })
         };
@@ -177,8 +177,8 @@ public partial class MainWindow
         db.CheckCredit(pending);
         Require(pending.PaidNow<=pending.Total,"Bill total changed. Review the amount paid under More.");
         var customer = pending.Customer == "" ? "Walk-in customer" : pending.Customer;
-        var summary = customer + "\n" + string.Join("\n", pending.Lines.Select(l => l.Product + " × " + N(l.Qty, 1000) + "   " + Money(l.Gross))) +
-            "\n\nSubtotal   " + Money(pending.Gross) + "\nDiscount   " + Money(pending.Discount) + "\nGST added   " + Money(pending.Total - pending.Gross + pending.Discount) + "\nGST in total   " + Money(pending.Tax) + "\nTotal   " + Money(pending.Total) +
+        var summary = customer + "\n" + string.Join("\n", pending.Lines.Select(l => l.Product + " × " + N(l.Qty, 1000) + " + " + N(l.FreeQty,1000) + " free   " + Money(l.Gross))) +
+            "\n\nSubtotal   " + Money(pending.Gross) + "\nDiscount   " + Money(pending.Discount) + "\n" + pending.TaxSummary + "   " + Money(pending.AddedTax == 0 ? pending.Tax : pending.AddedTax) + "\nGST in total   " + Money(pending.Tax) + "\nTotal   " + Money(pending.Total) +
             "\n" + pending.Method + "   " + Money(pending.Total - pending.Upi - pending.Credit) + (pending.Upi > 0 ? "\nAdditional UPI   " + Money(pending.Upi) : "") +
             (pending.Credit > 0 ? "\nCredit   " + Money(pending.Credit) : "") + (pending.Received > 0 ? "\nChange   " + Money(pending.Change) : "");
         ConfirmChange("Finalise bill?", summary, () => Work(() => posted = db.Post(pending), () => { Cart = new(); Go(1); Preview(posted); }));
@@ -191,7 +191,7 @@ public partial class MainWindow
             var returned = db.One("select coalesce(sum(total),0) from refunds where sale=@0", b.Id);
             if (db.One("select sale from refunds where sale=@0", b.Id) != "") receipt += "\nReturned: " + Money(long.Parse(returned));
         }
-        Dialog(b.Number == "" ? "Draft preview" : b.Number + "   •   " + Money(b.Total), () => { if (tab == 1) FocusSearch(); }, b.Number == "" ? "Continue" : "New sale", () => Go(1), T(receipt, 16), Row("*,*", B("Print", () => Print(receipt)), B("Save PDF", () => ExportDocument(receipt))), b.Number != "" ? Row("*,*", B("Return items", () => Returns(b)), B("Credit notes", () =>
+        Dialog(b.Number == "" ? "Draft preview" : b.Number + "   •   " + Money(b.Total), () => { if (tab == 1) FocusSearch(); }, b.Number == "" ? "Continue" : "New sale", () => Go(1), T(receipt, 16), Row("*,*", B("Print", () => PrintInvoice(b, receipt)), B("Save PDF", () => SaveInvoice(b, receipt))), b.Number != "" ? Row("*,*", B("Return items", () => Returns(b)), B("Credit notes", () =>
         {
             var notes = Stack();
             foreach (var row in db.Rows("select id from refunds where sale=@0", b.Id))

@@ -63,7 +63,7 @@ public partial class MainWindow
             }, logo, remove, footer, T("Financial year start month (1–12)"), month);
         }));
         box.Children.Add(T("Receipt width", 17, true));
-        box.Children.Add(Row("*,*,*", new[] { "A4", "58mm", "80mm" }.Select(x => B(x, () => { db.Set("paper", x); Go(6); }, db.Get("paper") == x)).ToArray()));
+        box.Children.Add(Row("*,*,*,*", new[] { "A4", "58mm", "80mm", CompactInvoice.Paper }.Select(x => B(x, () => { db.Set("paper", x); Go(6); }, db.Get("paper") == x)).ToArray()));
         box.Children.Add(B("Add operator", () =>
         {
             var user = Box("Username"); var pw = Box("Password"); pw.PasswordChar = '●'; var roles = new ComboBox { ItemsSource = new[] { "Cashier", "Manager" }, SelectedIndex = 0 };

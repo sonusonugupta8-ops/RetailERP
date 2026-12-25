@@ -24,16 +24,18 @@ public class Item
 public class Line
 {
     public Item Product = new();
-    public long Qty, Discount, Tax;
+    public long Qty, FreeQty, Discount, Tax;
+    public long StockQty => checked(Qty + FreeQty);
     public long ContractRate;
     public long Rate => ContractRate > 0 ? ContractRate : Product.BulkQty > 0 && Qty >= Product.BulkQty ? Product.BulkRate : Product.Rate;
     public long Gross => Basket.Round(Rate * (decimal)Qty / 1000);
     public long Total => Gross - Discount + (Product.Inclusive ? 0 : Tax);
-    public long Cost => Basket.Round(Product.Cost * (decimal)Qty / 1000);
+    public long Cost => Basket.Round(Product.Cost * (decimal)StockQty / 1000);
 }
 public class Basket
 {
     public string Id = Guid.NewGuid().ToString("N"), Customer = "", Method = "Cash", Reference = "", Number = "", Date = "", Shop = "", Operator = "";
+    public string ShopName = "", ShopDetails = "";
     public string ExchangeOf = "", Prescription = "", Prescriber = "";
     public bool Interstate;
     public long Discount, Received, Upi, Credit;
@@ -54,6 +56,8 @@ public class Basket
     public long Gross => Lines.Sum(l => l.Gross);
     public long Total => Lines.Sum(l => l.Total);
     public long Tax => Lines.Sum(l => l.Tax);
+    public long AddedTax => Lines.Where(l => !l.Product.Inclusive).Sum(l => l.Tax);
+    public string TaxSummary => AddedTax == 0 ? "GST included in total" : "GST added to rates";
     public long Change => Received == 0 ? 0 : checked(Received + Upi + Credit - Total);
     public static long Round(decimal d) => checked((long)Math.Round(d, 0, MidpointRounding.AwayFromZero));
     public static string Money(long n) => "₹" + (n / 100m).ToString("N" + (n % 100 == 0 ? "0" : "2"), CultureInfo.GetCultureInfo("en-IN"));
@@ -77,7 +81,8 @@ public class Basket
         long cumulative = 0, allocated = 0;
         foreach (var line in Lines)
         {
-            Require(line.Qty > 0, "Quantity must be positive.");
+            Require(line.Qty > 0 && line.FreeQty >= 0, "Paid quantity must be positive and free quantity cannot be negative.");
+            Require(line.StockQty > 0, "Check total quantity.");
             cumulative += line.Gross;
             var next = gross == 0 ? 0 : Round(cumulative * (decimal)Discount / gross);
             line.Discount = next - allocated; allocated = next;
@@ -90,9 +95,9 @@ public class Basket
     {
         Calculate();
         return Shop + "\n" + (Number == "" ? "DRAFT • NOT POSTED" : Number + "    " + Date) + "\n" + (Customer == "" ? "Walk-in customer" : Customer) + "\n\n" +
-        string.Join("\n", Lines.Select(l => $"{l.Product} {l.Product.Extra()} {(Business.For(l.Product.Kind) == Business.Pharmacy ? "" : IndianDates.Display(l.Product.Expiry))}\nHSN {l.Product.Hsn}   GST {l.Product.Tax / 100m:0.##}% {Money(l.Tax)} {(l.Product.Inclusive ? "included" : "added")}\n{l.Qty / 1000m:0.###} {l.Product.Unit} × {Money(l.Rate)}    {Money(l.Gross)}")) +
+        string.Join("\n", Lines.Select(l => $"{l.Product} {l.Product.Extra()} {(Business.For(l.Product.Kind) == Business.Pharmacy ? "" : IndianDates.Display(l.Product.Expiry))}\nHSN {l.Product.Hsn}   GST {l.Product.Tax / 100m:0.##}% {Money(l.Tax)} {(l.Product.Inclusive ? "included" : "added")}\n{l.Qty / 1000m:0.###} {l.Product.Unit} + {l.FreeQty / 1000m:0.###} free × {Money(l.Rate)}    {Money(l.Gross)}")) +
         "\n\nSubtotal   " + Money(Gross) + "\nDiscount   " + Money(Discount) + "\n" + (Interstate ? "IGST " + Money(Tax) : "CGST " + Money(Tax / 2) + "   SGST " + Money(Tax - Tax / 2)) +
-        "\nTotal   " + Money(Total) + "\n" + Method + "   " + Money(Total - Upi - Credit) + (Upi > 0 ? "   UPI " + Money(Upi) : "") + (Credit > 0 ? "   Due " + Money(Credit) : "") + (Received > 0 ? "\nTendered   " + Money(Received) : "") + "\nChange   " + Money(Change);
+        "\n" + TaxSummary + "   " + Money(AddedTax == 0 ? Tax : AddedTax) + "\nTotal   " + Money(Total) + "\n" + Method + "   " + Money(Total - Upi - Credit) + (Upi > 0 ? "   UPI " + Money(Upi) : "") + (Credit > 0 ? "   Due " + Money(Credit) : "") + (Received > 0 ? "\nTendered   " + Money(Received) : "") + "\nChange   " + Money(Change);
     }
     public static string Pack<T>(T value)
     {

@@ -85,3 +85,17 @@ Release builds and desktop capture checks passed for net10.0 and net48. Generate
 
 Medicine tests also exercise cancellation before confirmation, cancellation after committed batches, retry without duplicate records, preserving notes and existing batches. Desktop checks cover preview, confirmation, background navigation to billing and result display on both frameworks. Workbook reading uses temporary files and saving uses independent batches of 100. Cancelling keeps committed batches. Reports remain in the shop folder. The actual customer 42 MB workbook and native Save report picker were not exercised. New limits are 200 MiB compressed and 2 GiB per worksheet/shared string XML part.
 Final full regression suites passed on both net10.0 and net48. Logs are Tests/bin/Release/regression-net10.log and regression-net48.log. Final Release build completed with zero warnings and errors.
+
+### Compact invoice and free units
+
+Added the 8.2 × 6 inch paper option to shop setup and Settings. The invoice PDF includes bold shop name, saved shop details and GSTIN when configured, invoice/date/customer, medicine packaging, batch, expiry, paid/free quantities, rate, gross amount and allocated discount. The summary includes subtotal, discount, taxable value, GST and total. H.C. is omitted as requested. Long invoices continue on additional pages.
+
+Free quantity is stored in drafts and invoice snapshots, included in stock checks, stock movements and cost, and excluded from charged quantity. Partial returns allocate the original amount proportionately across all supplied units, including free units. The return dialog explains this rule. Full voids include free units. PDF dimensions are rounded by Skia to 590 × 432 points, approximately 8.194 × 6 inches. Physical printer output has not been verified.
+Both net10.0 and net48 Release builds and full regression suites passed with the compact invoice and free-quantity changes. Build completed with zero warnings and errors. Logs are Tests/bin/Release/free-net10.log and free-net48.log.
+
+### GST-inclusive medicine defaults
+
+New medicine stock selects Rate includes GST, including catalogue-based stock creation and Pharmacy selection in a mixed shop. Switching product types remembers the chosen tax mode. Editing existing stock retains its recorded mode. Existing invoice snapshots retain their original pricing and totals. Receipts and compact PDFs label inclusive GST explicitly, with CGST/SGST or IGST breakdown.
+
+Regression coverage includes a ₹105 inclusive sale at 5% with ₹5 included GST, a discounted inclusive sale, existing exclusive pricing, legacy item deserialization and saved invoice totals after changing the catalogue item. Both desktop capture runs passed, including the new inclusive-default assertion. Physical printer output was not tested.
+Both Release builds completed with zero warnings/errors. Full regression suites passed on net10.0 and net48. Logs are Tests/bin/Release/gst-net10.log and gst-net48.log. Desktop results are in Tests/bin/Release/GstInclusive.

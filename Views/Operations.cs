@@ -94,7 +94,7 @@ public partial class MainWindow
     void Returns(Basket b)
     {
         var box = Stack(T("Outstanding credit is reduced first. Refund the remaining amount in cash."));
-        foreach (var l in b.Lines) box.Children.Add(B(l.Product + " × " + N(l.Qty, 1000), () =>
+        foreach (var l in b.Lines) box.Children.Add(B(l.Product + " × " + N(l.StockQty, 1000), () =>
         {
             var qty = Box("Return quantity"); Dialog("Return " + l.Product.Name, () => Returns(b), "Confirm return", () =>
             {
@@ -103,7 +103,7 @@ public partial class MainWindow
                 {
                     if (Cart.Lines.Count > 0) db.Draft(Cart, "Held"); Cart = new Basket { Customer = b.Customer, ExchangeOf = b.Id }; RefreshCart();
                 }));
-            }, qty);
+            }, qty, T("Return quantity includes free units. Refunds use the average amount paid per unit, including free units."));
         }));
         box.Children.Add(B("Void full invoice", () => Ask("Void " + b.Number + "?", "Reverse every line. Refund cash after any credit reversal.", () =>
         {

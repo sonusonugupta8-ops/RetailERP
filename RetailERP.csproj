@@ -4,7 +4,7 @@
 		<OutputType>WinExe</OutputType>
 		<TargetFrameworks>net10.0;net48</TargetFrameworks>
 		<TargetFrameworks Condition="$([MSBuild]::IsOSPlatform('OSX'))">net10.0</TargetFrameworks>
-		<DefaultItemExcludes>$(DefaultItemExcludes);Tests/**</DefaultItemExcludes>
+		<DefaultItemExcludes>$(DefaultItemExcludes);Tests/**;publish/**</DefaultItemExcludes>
 
 		<Nullable>enable</Nullable>
 		<LangVersion>latest</LangVersion>
@@ -22,12 +22,14 @@
 
 	<ItemGroup>
 		<Reference Include="System.IO.Compression" Condition="'$(TargetFramework)'=='net48'" />
-		<Folder Include="Models\" />
+		<Reference Include="System.Drawing" Condition="'$(TargetFramework)'=='net48'" />
+<Folder Include="Models\" />
 		<AvaloniaResource Include="Assets\**" />
 	</ItemGroup>
 
 	<ItemGroup>
-		<PackageReference Include="Avalonia" Version="11.3.12" />
+		<PackageReference Include="System.Drawing.Common" Version="10.0.0" Condition="'$(TargetFramework)'=='net10.0'" />
+<PackageReference Include="Avalonia" Version="11.3.12" />
 		<PackageReference Include="Microsoft.Data.Sqlite" Version="10.0.8" />
 		<PackageReference Include="Avalonia.Desktop" Version="11.3.12" />
 		<PackageReference Include="SQLitePCLRaw.bundle_e_sqlite3" Version="3.0.2" />

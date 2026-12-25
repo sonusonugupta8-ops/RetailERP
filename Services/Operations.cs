@@ -66,7 +66,7 @@ public sealed partial class Store
         {
             Require(One("select sale from refunds where sale=@0", id) == "", "Already returned or voided.");
             var b = Read<Basket>(One("select data from sales where id=@0", id));
-            foreach (var l in b.Lines) total += Refund(id, l.Product.Sku, l.Qty);
+            foreach (var l in b.Lines) total += Refund(id, l.Product.Sku, l.StockQty);
             Audit("Void " + b.Number);
         }); return total;
     }
@@ -79,8 +79,8 @@ public sealed partial class Store
             var b = Read<Basket>(One("select data from sales where id=@0", id));
             var l = b.Lines.Single(x => x.Product.Sku == sku);
             var prev = long.Parse(One("select coalesce(sum(qty),0) from refunds where sale=@0 and sku=@1", id, sku));
-            Require(qty <= l.Qty - prev, "Return exceeds sold quantity.");
-            long Share(long n) => Round((prev + qty) * (decimal)n / l.Qty) - Round(prev * (decimal)n / l.Qty);
+            Require(qty <= l.StockQty - prev, "Return exceeds sold quantity.");
+            long Share(long n) => Round((prev + qty) * (decimal)n / l.StockQty) - Round(prev * (decimal)n / l.StockQty);
             amount = Share(l.Total); var cost = Share(l.Cost); var tax = Share(l.Tax);
             var quarantine = Business.For(l.Product.Kind, Legacy) == Business.Pharmacy;
             Exec("insert into refunds(sale,sku,qty,total,tax,cost,quarantine,day) values(@0,@1,@2,@3,@4,@5,@6,@7)", id, sku, qty, amount, tax, cost, quarantine ? qty : 0, Today);

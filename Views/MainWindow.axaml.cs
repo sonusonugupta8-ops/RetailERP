@@ -190,7 +190,7 @@ public partial class MainWindow : Window
     {
         var user = Box("Username", "Owner"); var password = Box("Password • 8 characters minimum"); password.PasswordChar = '●';
         var shop = Box("Shop name"); var prefix = Box("Invoice prefix", "INV");
-        var paper = new ComboBox { ItemsSource = new[] { "A4", "58mm", "80mm" }, SelectedIndex = 0 };
+        var paper = new ComboBox { ItemsSource = new[] { "A4", "58mm", "80mm", CompactInvoice.Paper }, SelectedIndex = 0 };
         var address = Box("Address"); var phone = Box("Contact"); var gst = Box("GSTIN (optional)");
         Dialog("Create shop • " + profile.Name, ChooseShop, "Create", () =>
         {

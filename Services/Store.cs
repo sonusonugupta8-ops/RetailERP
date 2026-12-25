@@ -116,6 +116,7 @@ public sealed partial class Store : IDisposable
     public void Party(string name, string phone, string kind, long limit)
     {
         Require(User != "" && name != "" && limit >= 0 && (Manager || limit == 0), "Check name or credit permission.");
+        if (kind == "Customer") { CreateCustomer(name, phone, limit); return; }
         Exec("insert into parties values(@0,@1,@2,@3)", name, phone, kind, limit);
     }
     static Item Load(string[] r) { var p = Read<Item>(r[0]); p.Stock = long.Parse(r[1]); return p; }
@@ -208,15 +209,16 @@ public sealed partial class Store : IDisposable
             var month = int.TryParse(Get("month"), out var m) ? m : 4;
             var year = DateTime.Today.Year - (DateTime.Today.Month < month ? 1 : 0);
             var key = "sequence" + year; long.TryParse(Get(key), out var seq); Set(key, (++seq).ToString());
+            b.ShopName = Get("shop"); b.ShopDetails = Get("details") + " " + Get("place");
             b.Number = Get("prefix") + "/" + year + "/" + seq.ToString("D5"); b.Shop = Get("shop") + " " + Get("details") + " " + Get("place"); b.Date = DateTime.Today.ToString("dd-MM-yyyy"); b.Operator = User;
             Exec("insert into sales values(@0,@1,@2,@3,@4,@5,@6)", b.Id, b.Number, Today, b.Customer, b.Total, b.Tax, Pack(b));
             foreach (var l in b.Lines)
             {
                 var p = Find(l.Product.Sku);
-                Require(!p.Inactive && p.Stock >= l.Qty && (p.Expiry == "" || string.CompareOrdinal(p.Expiry, Today) >= 0) && (p.Serial == "" || l.Qty == 1000), "Unavailable or expired: " + p.Name);
+                Require(!p.Inactive && p.Stock >= l.StockQty && (p.Expiry == "" || string.CompareOrdinal(p.Expiry, Today) >= 0) && (p.Serial == "" || l.StockQty == 1000), "Unavailable or expired: " + p.Name);
                 p.Stock = l.Product.Stock; Require(Pack(p) == Pack(l.Product), "Catalog changed. Re-add " + p.Name);
-                Exec("update items set stock=stock-@1 where sku=@0", p.Sku, l.Qty);
-                Exec("insert into lines values(@0,@1,@2,@3,@4,@5)", b.Id, p.Sku, l.Qty, l.Total, l.Cost, l.Tax); Move(p.Sku, -l.Qty, b.Number);
+                Exec("update items set stock=stock-@1 where sku=@0", p.Sku, l.StockQty);
+                Exec("insert into lines values(@0,@1,@2,@3,@4,@5)", b.Id, p.Sku, l.StockQty, l.Total, l.Cost, l.Tax); Move(p.Sku, -l.StockQty, b.Number);
                 Journal(b.Number, b.Customer, "Cost", "Stock", l.Cost);
             }
             Journal(b.Number, b.Customer, b.Method, "Sales", b.Total - b.Upi - b.Credit);

@@ -84,7 +84,7 @@ public sealed partial class Store
         {
             var p = Load(row);
             if (p.LotGroup != selected.LotGroup || p.Unit != selected.Unit || p.Variant != selected.Variant || p.Serial != "" || p.Composition != selected.Composition || p.Manufacturer != selected.Manufacturer) continue;
-            var available = p.Stock - cart.Lines.Where(l => l.Product.Sku == p.Sku).Sum(l => l.Qty);
+            var available = p.Stock - cart.Lines.Where(l => l.Product.Sku == p.Sku).Sum(l => l.StockQty);
             if (available <= 0) continue;
             var take = Math.Min(quantity, available); pending.Add((p, take)); quantity -= take;
             if (quantity == 0) break;

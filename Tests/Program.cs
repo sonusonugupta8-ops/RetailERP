@@ -261,7 +261,24 @@ using(var s=new Store(Path.Combine(dir,"tenders.db"))){
     var denied=new Basket{Customer="Sahil",PaidNow=0};denied.Add(s.Find("C"));Reject(()=>s.Post(denied));
     Console.WriteLine("Customer limits, partial payments, draft changes, repayments and credit restrictions passed");
 }
+using (var customers = new Store(Path.Combine(dir,"customer-identities.db")))
+{
+    customers.Create("Shop","INV","Pharmacy","","Owner","test-only");
+    customers.Login("Owner","test-only");
+    string first=customers.CreateCustomer("Sahil","9876543210",10000);
+    string second=customers.CreateCustomer("Sahil","9876543211",20000);
+    string mother=customers.CreateCustomer("Mother","+91 9876543210",30000);
+    Check(first!=second && second!=mother);
+    Reject(()=>customers.CreateCustomer(" sahil ","+91 98765 43210",0));
+    customers.Opening(second,false,500);
+    Check(customers.CustomerCredit(first).Outstanding==0);
+    Check(customers.CustomerCredit(second).Outstanding==500);
+    Check(customers.CustomerCredit(mother).Outstanding==0);
+}
+Console.WriteLine("Customer name and phone identity and separate balances passed");
 MedicineTests.Run(dir);
 MedicineImportTests.Run(dir,false);
+FreeInvoiceTests.Run(dir);
+InclusiveMedicineTests.Run(dir);
 SyncTests.Run(dir);
 Directory.Delete(dir, true);

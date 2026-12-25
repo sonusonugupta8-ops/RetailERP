@@ -331,6 +331,7 @@ public partial class MainWindow
             if(edited.Description!="Edited description"||edited.SideEffects!="Edited note"||!edited.Complete||edited.Id!=basicMedicine.Id||edited.Available!=2000)throw new Exception("Medicine edit failed "+Error.Text);
             Dismiss();
             Product(null,sample);await Task.Delay(150);
+            if(Form.GetVisualDescendants().OfType<CheckBox>().Single(c=>c.Content?.ToString()=="Rate includes GST").IsChecked!=true)throw new Exception("Medicine GST default incorrect");
             TextBox StockInput(string hint)=>Form.GetVisualDescendants().OfType<TextBox>().Single(t=>t.Watermark==hint);
             ComboBox UnitPicker()=>Form.GetVisualDescendants().OfType<ComboBox>().Single(x=>x.PlaceholderText=="Unit (optional)");
             if(UnitPicker().SelectedItem?.ToString()!="tablet")throw new Exception("Stock unit not prefilled");

@@ -84,7 +84,9 @@ public partial class MainWindow
         box.Children.Add(extra);
         box.Fit = height => FitStock(box,sections,height);
         var attributes = p.Attributes.ToDictionary(x => x.Name, x => Box(x.Name, x.Value), StringComparer.OrdinalIgnoreCase);
+        if (existing == null) incl.IsChecked = initial == Business.Pharmacy;
         var previous = initial;
+        var rememberedTaxMode = new System.Collections.Generic.Dictionary<Business, bool>();
         var pending = new System.Collections.Generic.Dictionary<Business, string[]>();
         var customRows = new System.Collections.Generic.Dictionary<string, Grid>(StringComparer.OrdinalIgnoreCase);
         void Update()
@@ -92,6 +94,8 @@ public partial class MainWindow
             var type = (Business)selector.SelectedItem!;
             if (existing == null && previous != type)
             {
+                rememberedTaxMode[previous] = incl.IsChecked == true;
+                incl.IsChecked = rememberedTaxMode.TryGetValue(type, out var taxMode) ? taxMode : type == Business.Pharmacy;
                 pending[previous] = fields.Select(V).ToArray();
                 var restored = pending.TryGetValue(type, out var remembered);
                 foreach (var i in optional) fields[i].Text = restored ? remembered![i] : values[i];
@@ -171,7 +175,7 @@ public partial class MainWindow
         void Add()
         {
             var name = Box("Name"); var phone = Box("Phone"); var limit = Box("Limit", "0");
-            Dialog("New " + kind, () => Parties(choose, supplier), "Save", () => { db.Party(V(name), V(phone), kind, Parse(V(limit))); if (choose) Pick(V(name)); else { Dismiss(); Parties(false, supplier); } }, name, phone, T("Credit limit ₹"), limit);
+            Dialog("New " + kind, () => Parties(choose, supplier), "Save", () => { string customerKey = V(name); if (supplier) db.Party(V(name), V(phone), kind, Parse(V(limit))); else customerKey = db.CreateCustomer(V(name), V(phone), Parse(V(limit))); if (choose) Pick(customerKey); else { Dismiss(); Parties(false, supplier); } }, name, phone, T("Credit limit ₹"), limit);
         }
         void Load()
         {
