@@ -153,7 +153,7 @@ public partial class MainWindow : Window
         StopSync();db?.Dispose(); live="";lastDaily=""; Directory.CreateDirectory(home); Shell.IsVisible = false; demo = false;
         var shops = LocalShops();
         Dialog("RetailERP", null, null, null, T("Offline billing and inventory", 17),
-        B("Create shop",()=>{live=NewShopPath();ChooseShop();},shops.Count==0),
+        B("Create business",()=>{live=NewShopPath();ChooseShop();},shops.Count==0),
         OpenButton(shops),
         B("Try demo   ·   Urban Wear", () => Open(Path.Combine(home, "demo.db"), true)), B("Restore backup", ()=>SelectShop(shops,true)));
     }
@@ -179,26 +179,29 @@ public partial class MainWindow : Window
     }
     void ChooseShop()
     {
-        var options = Stack(T("Shop type is permanent. Choose Mixed shop to select different product types while billing."));
+        var options = Stack(T("Business type is permanent. Choose Mixed business to select different product types while billing."));
         for (int i = 0; i < Business.Shops.Length; i += 2)
         {
-            Button Option(Business b) => B(b.Name, () => Setup(b));
+            Button Option(Business b) => B(b.DisplayName, () => Setup(b));
             options.Children.Add(Row("*,*", Option(Business.Shops[i]), i + 1 < Business.Shops.Length ? Option(Business.Shops[i + 1]) : T("")));
         }
-        Dialog("What kind of shop are you creating?", Start, null, null, options);
+        Dialog("What kind of business are you creating?", Start, null, null, options);
     }
     void Setup(Business profile)
     {
         var user = Box("Username", "Owner"); var password = Box("Password • 8 characters minimum"); password.PasswordChar = '●';
-        var shop = Box("Shop name"); var prefix = Box("Invoice prefix", "INV");
+        var shop = Box("Business name"); var prefix = Box("Invoice prefix", "INV");
         var paper = new ComboBox { ItemsSource = new[] { "A4", "58mm", "80mm", CompactInvoice.Paper }, SelectedIndex = 0 };
-        var address = Box("Address"); var phone = Box("Contact"); var gst = Box("GSTIN (optional)");
-        Dialog("Create shop • " + profile.Name, ChooseShop, "Create", () =>
+        string businessLogo = "";
+        var logoPicker = LogoPicker(value => businessLogo = value);
+        var address = Box("Address"); var phone = Box("Contact"); var gst = Box("GSTIN (optional)"); var email = Box("Email (optional)");
+        Dialog("Create business • " + profile.Name, ChooseShop, "Create", () =>
         {
             var format = (string)paper.SelectedItem!;
             var args = new[] { V(shop), V(prefix), profile.Name, V(address) + " " + V(phone) + " " + V(gst), V(user), V(password) };
-            Work(() => { Directory.CreateDirectory(Root);db?.Dispose();db=new Store(live);db.Create(args[0], args[1], args[2], args[3], args[4], args[5]); db.Set("paper", format); db.Login(args[4], args[5]); }, EnterShop);
-        }, shop, address, phone, gst, T("INR   •   April–March financial year"), prefix, paper, user, password);
+            var contact = new BusinessContact { Address=V(address),Gstin=V(gst).ToUpperInvariant(),Phone=V(phone),Email=V(email) };
+            Work(() => { Directory.CreateDirectory(Root);db?.Dispose();db=new Store(live);db.Create(args[0], args[1], args[2], args[3], args[4], args[5]); db.Set("paper", format); db.Set("logo",businessLogo); db.Login(args[4], args[5]); db.ConfigureBusiness(args[0],args[1],"",contact); }, EnterShop);
+        }, shop, address, phone, gst, email, T("INR   •   April–March financial year"), prefix, paper, logoPicker, user, password);
     }
     void EnterShop()
     {

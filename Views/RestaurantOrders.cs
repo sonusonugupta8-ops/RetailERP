@@ -26,12 +26,10 @@ public partial class MainWindow
             if (order.OrderMode == "Dine-in" && order.Table != "" && order.Id != Cart.Id)
                 occupied[order.Table] = order;
         }
-        var count = Box("Number of tables", db.Get("restaurant-tables") == "" ? "10" : db.Get("restaurant-tables"));
+
         var tables = Stack();
-        int total = int.TryParse(count.Text,out int n) ? Math.Max(1,Math.Min(100,n)) : 10;
-        for (int i=1;i<=total;i++)
+        foreach (string table in db.RestaurantTables())
         {
-            string table = i.ToString();
             bool taken = occupied.TryGetValue(table,out var order);
             tables.Children.Add(B("Table " + table + (taken ? " • Occupied" : " • Available"), () =>
             {
@@ -50,10 +48,6 @@ public partial class MainWindow
             }));
         }
         Dialog("Dine-in tables", () => {}, null, null, new ScrollViewer { Content=tables, MaxHeight=320 },
-            db.Manager ? Row("*,Auto",count,B("Set table count", () =>
-            {
-                Require(int.TryParse(V(count),out int value) && value >= 1 && value <= 100,"Enter 1–100 tables.");
-                db.Set("restaurant-tables",value.ToString()); TablePicker();
-            })) : T(""));
+            db.Manager ? B("Manage tables", () => ManageTables()) : T(""));
     }
 }

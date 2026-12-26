@@ -23,7 +23,7 @@ public partial class MainWindow
             try{
                 var name=Store.ShopName(path);
                 if(name.Length>0)result.Add(path,name);
-            }catch(Microsoft.Data.Sqlite.SqliteException){result[path]="Unavailable shop";}
+            }catch(Microsoft.Data.Sqlite.SqliteException){result[path]="Unavailable business";}
         }
         Add(Path.Combine(home,"shop.db"));
         var folder=Path.Combine(home,"Shops");
@@ -35,7 +35,7 @@ public partial class MainWindow
 
     Button OpenButton(Dictionary<string,string> shops)
     {
-        var button=B("Open shop",()=>SelectShop(shops,false),true);
+        var button=B("Open business",()=>SelectShop(shops,false),true);
         button.IsVisible=shops.Count>0;
         return button;
     }
@@ -44,7 +44,7 @@ public partial class MainWindow
     {
         if(!restore&&shops.Count==1){Open(shops.Keys.First(),false);return;}
         var options=Stack();
-        if(restore)options.Children.Add(B("Restore as a new shop",()=>{live=NewShopPath();Restore();},true));
+        if(restore)options.Children.Add(B("Restore as a new business",()=>{live=NewShopPath();Restore();},true));
         foreach(var shop in shops.OrderBy(x=>x.Value)){
             string id=Path.GetDirectoryName(shop.Key)==home?"Original":Path.GetFileName(Path.GetDirectoryName(shop.Key))!.Substring(0,8);
             options.Children.Add(B((restore?"Replace  ":"")+shop.Value+"   •   "+id,()=>{
@@ -52,6 +52,6 @@ public partial class MainWindow
                 else Open(shop.Key,false);
             }));
         }
-        Dialog(restore?"Where should we restore?":"Open shop",Start,null,null,options);
+        Dialog(restore?"Where should we restore?":"Open business",Start,null,null,options);
     }
 }

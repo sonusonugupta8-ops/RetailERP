@@ -23,14 +23,14 @@ public sealed class HttpsSync : ISyncTransport, IDisposable
         endpoint = new Uri(url, UriKind.Absolute);
         if (endpoint.Scheme != Uri.UriSchemeHttps || endpoint.UserInfo != "" || endpoint.Query != "" || endpoint.Fragment != "" ||
            string.IsNullOrWhiteSpace(token) || string.IsNullOrWhiteSpace(shopId))
-            throw new ArgumentException("A shop-specific HTTPS endpoint and access token are required.");
+            throw new ArgumentException("An HTTPS endpoint for this business and access token are required.");
         shop = shopId;
         client = new HttpClient(handler) { Timeout = TimeSpan.FromSeconds(20), MaxResponseContentBufferSize = 16384 };
         client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", token);
     }
     public async Task<SyncReceipt> PushAsync(SyncPage page, CancellationToken token)
     {
-        if (page.ShopId != shop) throw new InvalidOperationException("Different shop.");
+        if (page.ShopId != shop) throw new InvalidOperationException("Different business.");
         using var response = await client.PostAsJsonAsync(endpoint, page, token).ConfigureAwait(false);
         if (response.StatusCode == HttpStatusCode.Conflict)
             return new SyncReceipt { ShopId = shop, Previous = page.Previous, Conflict = true };

@@ -16,54 +16,82 @@ public static class CompactInvoice
     static string Amount(long value) => (value / 100m).ToString("0.00", CultureInfo.GetCultureInfo("en-IN"));
     static string Quantity(long value) => (value / 1000m).ToString("0.###", CultureInfo.InvariantCulture);
 
-    public static void Save(string path, Basket bill, string footer = "")
+    public static void Save(string path, Basket bill, string footer = "", BillDesign? design = null, string logo = "")
     {
 
         using var stream = new FileStream(path, FileMode.CreateNew, FileAccess.Write);
         using var document = SKDocument.CreatePdf(stream) ?? throw new IOException("PDF writer unavailable.");
-        Render(bill, footer, () => document.BeginPage(Width, Height), () => document.EndPage());
+        using var recorder = new SKPictureRecorder();
+        float width=design == null ? Width : design.Width*72;
+        Render(bill,footer,()=>recorder.BeginRecording(new SKRect(0,0,width,design?.AutoHeight==true?7200:design==null?Height:design.Height*72)),
+            height=>
+            {
+                using var picture=recorder.EndRecording();
+                var canvas=document.BeginPage(width,height);
+                canvas.DrawPicture(picture);
+                document.EndPage();
+            },design,logo);
         document.Close();
     }
 
-    public static List<byte[]> Preview(Basket bill, string footer = "")
+    public static List<byte[]> Preview(Basket bill, string footer = "", BillDesign? design = null, string logo = "")
     {
         var pages = new List<byte[]>();
-        using var surface = SKSurface.Create(new SKImageInfo(1181, 864)) ?? throw new IOException("Preview unavailable.");
-        Render(bill, footer, () => { surface.Canvas.Clear(SKColors.White); surface.Canvas.Save(); surface.Canvas.Scale(2); return surface.Canvas; }, () =>
-        {
-            surface.Canvas.Restore();
-            using var image = surface.Snapshot();
-            using var data = image.Encode(SKEncodedImageFormat.Png, 100);
-            pages.Add(data.ToArray());
-        });
+        float width=design == null ? Width : design.Width*72;
+        using var recorder=new SKPictureRecorder();
+        Render(bill,footer,()=>recorder.BeginRecording(new SKRect(0,0,width,design?.AutoHeight==true?7200:design==null?Height:design.Height*72)),
+            height=>
+            {
+                using var picture=recorder.EndRecording();
+                using var surface=SKSurface.Create(new SKImageInfo((int)Math.Ceiling(width*2),(int)Math.Ceiling(height*2)))
+                    ?? throw new IOException("Preview unavailable.");
+                surface.Canvas.Clear(SKColors.White);
+                surface.Canvas.Scale(2);
+                surface.Canvas.DrawPicture(picture);
+                using var image=surface.Snapshot();
+                using var data=image.Encode(SKEncodedImageFormat.Png,100);
+                pages.Add(data.ToArray());
+            },design,logo);
         return pages;
     }
-
-    static void Render(Basket bill, string footer, Func<SKCanvas> beginPage, Action endPage)
+    static void Render(Basket bill, string footer, Func<SKCanvas> beginPage, Action<float> endPage, BillDesign? design, string logo)
     {
+        design?.Validate();
+        float pageWidth = design == null ? Width : design.Width*72;
+        float pageHeight = design?.AutoHeight == true ? 7200 : design == null ? Height : design.Height*72;
+        using var image = logo == "" || design?.ShowLogo == false ? null : SKBitmap.Decode(Convert.FromBase64String(logo));
         bill.Calculate();
         using var regular = SKTypeface.FromFamilyName("Segoe UI");
         using var bold = SKTypeface.FromFamilyName("Segoe UI", SKFontStyle.Bold);
         using var paint = new SKPaint { Typeface = regular, TextSize = 8, IsAntialias = true, Color = SKColors.Black };
         using var grid = new SKPaint { Color = SKColor.Parse("#8796A5"), StrokeWidth = .55f, IsAntialias = true };
         using var fill = new SKPaint();
-        const float left = 18, right = Width - left, bottom = Height - 24;
+        const float left = 18;
+        float right = pageWidth - left, bottom = pageHeight - 24;
         using var border = new SKPaint { Color = grid.Color, Style = SKPaintStyle.Stroke, StrokeWidth = .65f, IsAntialias = true };
         float[] widths = { 99.4f,45,50,44,50,31,28,44,41,33,40,49 };
         string[] headings = { "Item name", "HSN", "Pack", "Batch", "Expiry", "Qty", "Free", "Rate", "Disc.", "GST %", "GST ₹", "Amount" };
+        int[] selected = (design?.Columns ?? Enumerable.Range(0,12).ToArray()).ToArray();
+        float selectedWidth = selected.Sum(i=>widths[i]);
+        widths = selected.Select(i=>widths[i]*(right-left)/selectedWidth).ToArray();
+        headings = selected.Select(i=>headings[i]).ToArray();
+        bool Numeric(int i) => selected[i] >= 5;
         SKCanvas canvas = null!;
         float y = 0;
-        int page = 0;
+
         string number = bill.Number == "" ? "DRAFT" : bill.Number;
         string date = bill.Date == "" ? DateTime.Today.ToString("dd-MM-yyyy") : bill.Date;
         string customer = bill.Customer == "" ? "Walk-in customer" : bill.Customer;
         string service = Business.Join(bill.OrderMode, bill.Table == "" ? "" : "Table " + bill.Table);
 
-        void Label(string text, float x, float baseline, float size = 8, bool strong = false, bool alignRight = false)
+        void Label(string text, float x, float baseline, float size = 8, bool strong = false, bool alignRight = false, bool heavier = false)
         {
             paint.Typeface = strong ? bold : regular;
             paint.TextSize = size;
-            canvas.DrawText(text, alignRight ? x - paint.MeasureText(text) : x, baseline, paint);
+            paint.FakeBoldText = heavier;
+            if(alignRight) x -= paint.MeasureText(text);
+            BillText.Draw(canvas,text,x,baseline,paint,regular,bold);
+            paint.FakeBoldText = false;
         }
 
         List<string> Wrap(string text, float width)
@@ -93,7 +121,7 @@ public static class CompactInvoice
             {
                 Label(line, left, y + size, size, strong);
                 y += size + 3;
-                if (y > 120) throw new InvalidOperationException("Shorten the shop or customer details to fit the bill header.");
+                if (y > (pageWidth < 450 ? 260 : 170)) throw new InvalidOperationException("Shorten the business or customer details to fit the bill header.");
             }
         }
 
@@ -106,79 +134,137 @@ public static class CompactInvoice
         void Begin()
         {
             canvas = beginPage();
-            page++;
+
             y = 14;
-            Label(bill.Number == "" ? "DRAFT" : "INVOICE", right, 25, 11, true, true);
-            Label(number, right, 38, 9, true, true);
-            Label("Date  " + date, right, 50, 8, false, true);
-            HeaderText(bill.ShopName == "" ? bill.Shop : bill.ShopName, 373, 16, true);
-            if (bill.ShopDetails != "") HeaderText(bill.ShopDetails, 373, 8);
+            bool narrow=pageWidth<450;
+            string name=design?.ShowBusinessName==false ? "" : bill.ShopName=="" ? bill.Shop : bill.ShopName;
+            float logoScale=image==null ? 0 : Math.Min(34f/image.Width,34f/image.Height);
+            float logoWidth=image==null ? 0 : image.Width*logoScale;
+            float logoHeight=image==null ? 0 : image.Height*logoScale;
+            bool stacked=design?.LogoAboveName!=false;
+            float gap=image!=null && name!="" ? 10 : 0;
+            float nameSize=design?.HeadingSize ?? 16;
+            paint.Typeface=bold;
+            paint.TextSize=nameSize;
+            float nameWidth=paint.MeasureText(name);
+            float available=right-left-(stacked?0:logoWidth+gap);
+            if(nameWidth>available)
+            {
+                nameSize*=available/nameWidth;
+                paint.TextSize=nameSize;
+                nameWidth=paint.MeasureText(name);
+            }
+            if(stacked)
+            {
+                if(image!=null)
+                {
+                    float x=left+(right-left-logoWidth)/2;
+                    canvas.DrawBitmap(image,new SKRect(x,y,x+logoWidth,y+logoHeight));
+                    y+=logoHeight+(name==""?0:7);
+                }
+                if(name!="")
+                {
+                    Label(name,left+(right-left-nameWidth)/2,y+nameSize,nameSize,true);
+                    y+=nameSize+4;
+                }
+                y+=8;
+            }
+            else
+            {
+                float headerHeight=Math.Max(logoHeight,name==""?0:nameSize+4);
+                float x=left+(right-left-logoWidth-gap-nameWidth)/2;
+                if(image!=null)
+                    canvas.DrawBitmap(image,new SKRect(x,y+(headerHeight-logoHeight)/2,x+logoWidth,y+(headerHeight+logoHeight)/2));
+                if(name!="")
+                    Label(name,x+logoWidth+gap,y+(headerHeight-nameSize)/2+nameSize-1,nameSize,true);
+                y+=headerHeight+8;
+            }
+            if(narrow)
+            {
+                HeaderText(bill.Number==""?"DRAFT":design?.Title??"INVOICE",right-left,9,true);
+                HeaderText(number,right-left,8);
+                HeaderText("Date: "+date,right-left,8);
+            }
+            else
+            {
+                Label(bill.Number==""?"DRAFT":design?.Title??"INVOICE",left,y+10,10,true);
+                Label(number,right,y+10,9,true,true);
+                y+=15;
+                Label("Date: "+date,right,y+8,8,false,true);
+                y+=13;
+            }
+            var contact=bill.ContactText(design?.ShowAddress??true,design?.ShowGstin??true,design?.ShowPhone??true,design?.ShowEmail??true);
+            if (contact != "") HeaderText(contact, pageWidth < 450 ? right-left : Math.Max(100,pageWidth-216), 8);
             y = Math.Max(56, y + 4);
             canvas.DrawLine(left, y, right, y, grid);
             y += 5;
-            Label("Page " + page + "   •   INR", right, y + 9, 8, false, true);
-            HeaderText("Customer   " + customer, 440, 9, true);
-            if (service != "") HeaderText(service, 440, 8);
+            if(!narrow) Label("INR", right, y + 9, 8, false, true);
+            HeaderText("Customer   " + customer, pageWidth < 450 ? right-left : Math.Max(100,pageWidth-130), 9, true);
+            if (service != "") HeaderText(service, pageWidth < 450 ? right-left : Math.Max(100,pageWidth-130), 8);
             y += 5;
         }
 
         void End()
         {
-            canvas.DrawLine(left, Height - 19, right, Height - 19, grid);
-            Label(number, left, Height - 8, 7);
-            Label("Page " + page, right, Height - 8, 7, false, true);
-            endPage();
+            float actualHeight = design?.AutoHeight == true ? y+28 : pageHeight;
+            canvas.DrawLine(left, actualHeight - 19, right, actualHeight - 19, grid);
+            Label(number, left, actualHeight - 8, 7);
+
+            endPage(actualHeight);
         }
 
         void TableHeader()
         {
-            Shading(y, 19, "#E3EBF1");
+            Shading(y, 16, "#E3EBF1");
             float x = left;
             for (int i = 0; i < headings.Length; i++)
             {
-                canvas.DrawRect(x, y, widths[i], 19, border);
-                Label(headings[i], i >= 5 ? x + widths[i] - 3 : x + 3, y + 12, 7.4f, true, i >= 5);
+                canvas.DrawRect(x, y, widths[i], 16, border);
+                paint.Typeface = bold;
+                paint.TextSize = 6.5f;
+                float headerSize = Math.Min(6.5f,6.5f*(widths[i]-6)/Math.Max(1,paint.MeasureText(headings[i])));
+                Label(headings[i], Numeric(i) ? x + widths[i] - 3 : x + 3, y + 10.5f, headerSize, true, Numeric(i));
                 x += widths[i];
             }
-            y += 19;
+            y += 16;
         }
 
         void ItemRow(string[] values, int index)
         {
-            var cells = values.Select((value, i) =>
+            var cells = selected.Select(i=>values[i]).Select((value, i) =>
             {
-                paint.Typeface = i == 0 || i == 11 ? bold : regular;
-                paint.TextSize = i == 0 ? 8.3f : 7.7f;
-                if (i >= 5 && paint.MeasureText(value) > widths[i] - 6)
-                    paint.TextSize = Math.Max(6, paint.TextSize * (widths[i] - 6) / paint.MeasureText(value));
+                paint.Typeface = selected[i] == 0 || selected[i] == 11 ? bold : regular;
+                paint.TextSize = selected[i] == 0 ? 6f : 6.5f;
+                if (Numeric(i) && paint.MeasureText(value) > widths[i] - 6)
+                    paint.TextSize = Math.Max(5.5f, paint.TextSize * (widths[i] - 6) / paint.MeasureText(value));
                 return (lines: Wrap(value, widths[i] - 6), size: paint.TextSize);
             }).ToArray();
             int count = cells.Max(cell => cell.lines.Count);
             int offset = 0;
             while (offset < count)
             {
-                int capacity = (int)((bottom - y - 7) / 10);
-                bool keepTotals = index == bill.Lines.Count - 1 && y + count * 10 + 7 + 112 > bottom && count <= 15;
+                int capacity = (int)((bottom - y - 6) / 8.5f);
+                bool keepTotals = index == bill.Lines.Count - 1 && y + count * 8.5f + 6 + (pageWidth < 450 ? 188 : 112) > bottom && count <= 15;
                 if ((offset == 0 && (count > capacity || keepTotals)) || capacity < 1)
                 {
                     End();
                     Begin();
                     TableHeader();
-                    capacity = (int)((bottom - y - 7) / 10);
+                    capacity = (int)((bottom - y - 6) / 8.5f);
                 }
                 int take = Math.Min(count - offset, capacity);
-                float height = take * 10 + 7;
-                if (index % 2 == 1) Shading(y, height, "#F5F8FA");
+                float height = take * 8.5f + 6;
+                if (design?.StripedRows != false && index % 2 == 1) Shading(y, height, "#F5F8FA");
                 float x = left;
                 for (int i = 0; i < cells.Length; i++)
                 {
                     canvas.DrawRect(x, y, widths[i], height, border);
                     var cell = cells[i];
-                    int visible = Math.Min(take, cell.lines.Count - offset);
-                    float baseline = y + (height - visible * 10) / 2 + 8;
+                    int visible = Math.Max(0, Math.Min(take, cell.lines.Count - offset));
+                    float baseline = y + (height - visible * 8.5f) / 2 + 6.5f;
                     for (int j = 0; j < visible; j++)
-                        Label(cell.lines[offset+j], i >= 5 ? x + widths[i] - 3 : x + 3,
-                            baseline + j * 10, cell.size, i == 0 || i == 11, i >= 5);
+                        Label(cell.lines[offset+j], Numeric(i) ? x + widths[i] - 3 : x + 3,
+                            baseline + j * 8.5f, cell.size, selected[i] == 0 || selected[i] == 11, Numeric(i), selected[i] == 0);
                     x += widths[i];
                 }
                 offset += take;
@@ -198,41 +284,65 @@ public static class CompactInvoice
                 Amount(line.Tax), Amount(line.Total) }, index++);
         }
 
-        if (y + 112 > bottom) { End(); Begin(); }
+        if (y + (pageWidth < 450 ? 188 : 112) > bottom) { End(); Begin(); }
         y += 8;
         float summaryTop = y;
         void Summary(string title, long amount)
         {
-            Label(title, right - 195, y + 9);
+            Label(title, Math.Max(left+5,right - 195), y + 9);
             Label(Amount(amount), right - 6, y + 9, 8, true, true);
             y += 12;
         }
-        Summary("Subtotal", bill.Gross);
-        Summary("Discount", -bill.Discount);
-        Summary("Taxable value", bill.Total - bill.Tax);
-        if (bill.Interstate) Summary("IGST", bill.Tax);
+        if(design?.ShowSubtotal!=false) Summary("Subtotal", bill.Gross);
+        if(design?.ShowDiscount!=false) Summary("Discount", -bill.Discount);
+        if(design?.ShowTaxableValue!=false) Summary("Taxable value", bill.Total - bill.Tax);
+        if (bill.Interstate) { if(design?.ShowIgst!=false) Summary("IGST", bill.Tax); }
         else
         {
-            Summary("CGST", bill.Tax / 2);
-            Summary("SGST", bill.Tax - bill.Tax / 2);
+            if(design?.ShowCgst!=false) Summary("CGST", bill.Tax / 2);
+            if(design?.ShowSgst!=false) Summary("SGST", bill.Tax - bill.Tax / 2);
         }
-        Summary("Total GST", bill.Tax);
+        if(design?.ShowTotalGst!=false) Summary("Total GST", bill.Tax);
         y += 3;
         Shading(y, 22, "#E3EBF1");
-        Label("INVOICE TOTAL", right - 195, y + 15, 10, true);
-        Label("₹ " + Amount(bill.Total), right - 6, y + 15, 12, true, true);
+        Label("INVOICE TOTAL", Math.Max(left+5,right - 195), y + 15, pageWidth < 280 ? 8 : 10, true);
+        Label("₹ " + Amount(bill.Total), right - 6, y + 15, pageWidth < 280 ? 10 : 12, true, true);
         float afterTotals = y + 29;
+        if (pageWidth < 450) summaryTop = afterTotals;
         y = summaryTop;
-        Label("Quantity", left + 5, y + 9, 8, true);
-        Label("Paid  " + Quantity(bill.Lines.Sum(l=>l.Qty)) + "     Free  " + Quantity(bill.Lines.Sum(l=>l.FreeQty)), left + 5, y + 22);
-        Label("Payment", left + 5, y + 40, 8, true);
-        Label(bill.Method+"  "+Amount(bill.Total-bill.Upi-bill.Credit)+"     UPI  "+Amount(bill.Upi)+"     Credit  "+Amount(bill.Credit), left + 5, y + 53);
-        Label(bill.TaxSummary + "   " + Amount(bill.AddedTax == 0 ? bill.Tax : bill.AddedTax), left + 5, y + 66);
-        y = afterTotals;
+        bool showPaid=design?.ShowPaidQuantity!=false, showFree=design?.ShowFreeQuantity!=false;
+        if(showPaid || showFree)
+        {
+            Label("Quantity",left+5,y+9,8,true);
+            var quantities=new List<string>();
+            if(showPaid)quantities.Add("Paid "+Quantity(bill.Lines.Sum(l=>l.Qty)));
+            if(showFree)quantities.Add("Free "+Quantity(bill.Lines.Sum(l=>l.FreeQty)));
+            Label(string.Join("     ",quantities),left+5,y+22);
+            y+=34;
+        }
+        Label("Payment",left+5,y+9,8,true);
+        Label(bill.Method+"  "+Amount(bill.Total-bill.Upi-bill.Credit),left+5,y+22);
+        y+=34;
+        if(bill.Upi>0 || bill.Credit>0)
+        {
+            Label("UPI "+Amount(bill.Upi)+"  Credit "+Amount(bill.Credit),left+5,y+9);
+            y+=14;
+        }
+        if(design?.ShowTaxIncluded!=false)
+        {
+            Label(bill.TaxSummary+"   "+Amount(bill.AddedTax==0?bill.Tax:bill.AddedTax),left+5,y+9);
+            y+=14;
+        }
+        y = Math.Max(afterTotals,y+6);
+        paint.Typeface=regular;
+        paint.TextSize=8;
         foreach (var line in Wrap(footer, right - left))
         {
             if (y + 12 > bottom) { End(); Begin(); }
-            Label(line, left, y + 8);
+            paint.Typeface=regular;
+            paint.TextSize=8;
+            float x=design?.CenterFooter==true ? left+(right-left-paint.MeasureText(line))/2 : left;
+            Label(line, x, y + 8);
             y += 11;
         }
         End();

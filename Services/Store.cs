@@ -32,7 +32,7 @@ public sealed partial class Store : IDisposable
         try {
         if (worker)
         {
-            Require(One("pragma user_version")=="3","Shop changed during sync.");
+            Require(One("pragma user_version")=="3","Business changed during sync.");
             tracking=true;
             return;
         }
@@ -86,7 +86,7 @@ public sealed partial class Store : IDisposable
     void Audit(string message) => Exec("insert into audit(actor,event) values(@0,@1)", User, message);
     public void Create(string name, string prefix, string profile, string details, string owner, string password)
     {
-        Require(Get("shop") == "" && name != "" && prefix != "", "Enter shop name and prefix.");
+        Require(Get("shop") == "" && name != "" && prefix != "", "Enter business name and prefix.");
         Atomic(() =>
         {
             Set("shop", name); Set("prefix", prefix); Set("profile", profile); Set("details", details);
@@ -141,12 +141,12 @@ public sealed partial class Store : IDisposable
     {
         var shop=Profile;
         var type=Business.For(p.Kind,shop==Business.Mixed?Business.General:shop);
-        Require(shop==Business.Mixed||type==shop,"Product type must match the shop.");
+        Require(shop==Business.Mixed||type==shop,"Product type must match the business.");
         Require(!string.IsNullOrWhiteSpace(p.Sku)&&!string.IsNullOrWhiteSpace(p.Name),"Name and SKU are required.");
         Require((type==Business.Pharmacy && p.Unit=="") || p.Unit.Any(char.IsLetter),"Enter a base unit such as tablet, bottle, kg or pc. Enter the quantity in Opening stock.");
         Require(p.Stock>=0&&p.Cost>=0,"Opening stock and cost cannot be negative.");
         var visible=Visible(type);
-        Require(!visible.Contains(6)||!string.IsNullOrWhiteSpace(p.Batch),"Batch is required.");
+        Require(type==Business.Restaurant || !visible.Contains(6)||!string.IsNullOrWhiteSpace(p.Batch),"Batch is required.");
         Require(!visible.Contains(8)||!string.IsNullOrWhiteSpace(p.Serial),"Serial / IMEI is required.");
         Require(p.Serial==""||p.Stock==0||p.Stock==1000,"Enter 0 or 1 for a serialised item.");
     }
@@ -216,7 +216,7 @@ public sealed partial class Store : IDisposable
             var month = int.TryParse(Get("month"), out var m) ? m : 4;
             var year = DateTime.Today.Year - (DateTime.Today.Month < month ? 1 : 0);
             var key = "sequence" + year; long.TryParse(Get(key), out var seq); Set(key, (++seq).ToString());
-            b.ShopName = Get("shop"); b.ShopDetails = Get("details") + " " + Get("place");
+            FillBusinessSnapshot(b);
             b.Number = Get("prefix") + "/" + year + "/" + seq.ToString("D5"); b.Shop = Get("shop") + " " + Get("details") + " " + Get("place"); b.Date = DateTime.Today.ToString("dd-MM-yyyy"); b.Operator = User;
             Exec("insert into sales values(@0,@1,@2,@3,@4,@5,@6)", b.Id, b.Number, Today, b.Customer, b.Total, b.Tax, Pack(b));
             foreach (var l in b.Lines)

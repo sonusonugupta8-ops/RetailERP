@@ -24,19 +24,15 @@ public partial class MainWindow
             Dialog("Restore " + shop + "?", Restore, "Restore", () =>
             {
                 var u = V(name); var p = V(password); var cu = V(current); var cp = V(secret); Work(()=>{Directory.CreateDirectory(Root);Store.RestoreShop(file,live,u,p,cu,cp,BackupPath);},Start);
-            }, T(replace ? "Replace "+Store.ShopName(live)+" after creating a safety backup." : "Creates a new local shop."), replace ? Stack(current, secret) : T(""));
+            }, T(replace ? "Replace "+Store.ShopName(live)+" after creating a safety backup." : "Creates a new local business."), replace ? Stack(current, secret) : T(""));
         }, path, name, password);
     }
     void Admin(StackPanel box)
     {
         if (db.Role != "Owner") return;
+        box.Children.Add(B("Bill designer", BillDesigner));
         box.Children.Add(B("Customize product fields", FieldSettings));
-        box.Children.Add(B("Edit shop", () =>
-        {
-            var name = Box("Shop", db.Get("shop")); var savedType = db.Get("profile"); var details = Box("Address, phone, GSTIN", db.Get("details"));
-            var prefix = Box("Prefix", db.Get("prefix")); var place = Box("Place of supply", db.Get("place"));
-            Dialog("Shop details", () => { }, "Save", () => { db.Configure(V(name), savedType, V(details), V(prefix), V(place)); EnterShop(); }, name, T("Shop type • "+savedType+" (locked)"), details, prefix, place);
-        }));
+        box.Children.Add(B("Business details • Address, GSTIN, phone and email", () => BusinessDetails()));
         box.Children.Add(B("Change operator role", () =>
         {
             var name = Box("Existing username"); var roles = new ComboBox { ItemsSource = new[] { "Cashier", "Manager" }, SelectedIndex = 0 };
@@ -92,7 +88,7 @@ public partial class MainWindow
     {
         var file = Path.Combine(Root, "receipt-" + Guid.NewGuid() + ".pdf");
         var width = db.Get("paper"); var logo = db.Get("logo");
-        Work(() => PdfOutput.Save(file, width, text.Split('\n'), logo), () => Dialog("PDF saved", () => { }, null, null, T(file), B("Open", () => Process.Start(new ProcessStartInfo(file) { UseShellExecute = true }))));
+        Work(() => PdfOutput.Save(file, width, text.Split('\n'), logo, highlightBusiness: true), () => Dialog("PDF saved", () => { }, null, null, T(file), B("Open", () => Process.Start(new ProcessStartInfo(file) { UseShellExecute = true }))));
     }
     void Print(string text) => Paper("<pre>" + WebUtility.HtmlEncode(text) + "</pre>");
     void Paper(string html)

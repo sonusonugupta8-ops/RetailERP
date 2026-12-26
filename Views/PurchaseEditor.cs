@@ -157,9 +157,24 @@ public partial class MainWindow
         void Render()
         {
             items.Children.Clear();
-            if (lines.Count > 0) items.Children.Add(T("Added items   " + lines.Count, 16, true));
-            foreach (var l in lines)
-                items.Children.Add(Row("*,Auto", T(Summary(l)), B("Remove", () => { lines.Remove(l); Render(); })));
+            if (lines.Count > 0)
+            {
+                const string columns = "2*,85,95,95,95,Auto";
+                items.Children.Add(ReportRow(columns,new Control[] {
+                    T("Product",14,true),ReportAmount("Qty"),ReportAmount("Rate"),ReportAmount("Discount"),ReportAmount("Amount"),T("")
+                },true));
+                foreach (var line in lines)
+                {
+                    var productDetails = Stack(T(line.Product.Name,15,true),
+                        T(Business.Join(line.Product.Variant,line.Batch,IndianDates.Display(line.Expiry),N(line.Quantity,1000)+" × "+line.Factor+" "+line.Product.Unit,"GST "+N(line.Gst)+"%"),13));
+                    productDetails.Spacing = 2;
+                    items.Children.Add(ReportRow(columns,new Control[]{
+                        productDetails,ReportAmount(N(line.Quantity,1000)),ReportAmount(Money(line.Price)),
+                        ReportAmount(Money(line.Discount)),ReportAmount(Money(line.Total)),
+                        B("Remove",()=>{lines.Remove(line);Render();})
+                    }));
+                }
+            }
             Update();
         }
         void Add()

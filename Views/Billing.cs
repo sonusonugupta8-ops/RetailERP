@@ -202,7 +202,13 @@ public partial class MainWindow
     }
     void Preview(Basket b)
     {
-        var receipt = b.Receipt() + "\n" + db.Get("footer");
+        if (b.Number == "")
+        {
+            b = Read<Basket>(Pack(b));
+            db.FillBusinessSnapshot(b);
+        }
+        var design = db.Get("paper")=="Custom bill" ? db.InvoiceDesign() : null;
+        var receipt = b.Receipt(design?.ShowAddress??true,design?.ShowGstin??true,design?.ShowPhone??true,design?.ShowEmail??true) + "\n" + db.Get("footer");
         if (b.Number != "")
         {
             var returned = db.One("select coalesce(sum(total),0) from refunds where sale=@0", b.Id);
@@ -218,7 +224,7 @@ public partial class MainWindow
             }
             Dialog("Credit notes", () => Preview(b), null, null, notes.Children.Count == 0 ? T("No returns") : notes);
         })) : T("Not posted"));
-        if (db.Get("paper") == RetailERP.Services.CompactInvoice.Paper)
+        if (db.Get("paper") == RetailERP.Services.CompactInvoice.Paper || db.Get("paper") == "Custom bill")
             DialogPanel.Width = Math.Min(1060, Bounds.Width - 40);
     }
 }

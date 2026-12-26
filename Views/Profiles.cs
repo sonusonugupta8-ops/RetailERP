@@ -43,7 +43,7 @@ public partial class MainWindow
         Dialog("Fields by product type", () => { }, "Save type", () =>
         {
             db.ConfigureFields(Selected(), V(names), checks.Where(x => x.Value.IsChecked == true).Select(x => x.Key).ToArray()); Go(6);
-        }, profile==Business.Mixed?selector:T(profile.Name+" (locked)"), T("Custom fields • one per line"), names, T("Show on product forms • hiding a field retains saved data"), list);
+        }, profile==Business.Mixed?selector:T(profile.DisplayName+" (locked)"), T("Custom fields • one per line"), names, T("Show on product forms • hiding a field retains saved data"), list);
     }
     string Describe(Item p) => Business.Join(p.Name, TypeOf(p).Summary(p), p.Extra());
     void ProfileStock()

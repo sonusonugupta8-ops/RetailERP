@@ -23,7 +23,15 @@ static class RestaurantTests
         Check(shop.Search("Chicken").Count==1);
         var order=new Basket { OrderMode="Dine-in", Table="1" };
         order.Add(shop.Find("DISH")); order.Add(shop.Find("WATER"));
+        shop.SaveRestaurantTable("","Patio");
+        shop.SaveRestaurantTable("Patio","Garden");
+        Check(shop.RestaurantTables().Contains("Garden"));
+        shop.DeleteRestaurantTable("Garden");
+        Check(!shop.RestaurantTables().Contains("Garden"));
         shop.Draft(order,"Held");
+        bool deleteBlocked=false;
+        try {shop.DeleteRestaurantTable("1");}catch(InvalidOperationException){deleteBlocked=true;}
+        Check(deleteBlocked);
         var other=new Basket { OrderMode="Dine-in", Table="1" };
         bool blocked=false;
         try { shop.Draft(other); } catch(InvalidOperationException) { blocked=true; }

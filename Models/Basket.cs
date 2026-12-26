@@ -37,6 +37,18 @@ public class Basket
 {
     public string Id = Guid.NewGuid().ToString("N"), Customer = "", Method = "Cash", Reference = "", Number = "", Date = "", Shop = "", Operator = "";
     public string ShopName = "", ShopDetails = "";
+    public bool HasBusinessContact;
+    public string BusinessAddress="", BusinessGstin="", BusinessEmail="", BusinessPhone="", BusinessPlace="";
+    public string ContactText(bool address=true, bool gstin=true, bool phone=true, bool email=true)
+    {
+        if(!HasBusinessContact)return ShopDetails;
+        return string.Join("\n",new[]{
+            address && Business.Join(BusinessAddress,BusinessPlace)!="" ? "Address: "+Business.Join(BusinessAddress,BusinessPlace) : "",
+            gstin && BusinessGstin!="" ? "GSTIN: "+BusinessGstin : "",
+            phone && BusinessPhone!="" ? "Phone: "+BusinessPhone : "",
+            email && BusinessEmail!="" ? "Email: "+BusinessEmail : ""
+        }.Where(value=>value!=""));
+    }
     public string ExchangeOf = "", Prescription = "", Prescriber = "";
     public bool Interstate;
     public string OrderMode = "", Table = "";
@@ -93,10 +105,10 @@ public class Basket
         }
         if (PaidNow >= 0) Credit = Math.Max(0, Total - PaidNow);
     }
-    public string Receipt()
+    public string Receipt(bool showAddress=true, bool showGstin=true, bool showPhone=true, bool showEmail=true)
     {
         Calculate();
-        return Shop + (OrderMode == "" ? "" : "\n" + OrderMode + (Table == "" ? "" : " • Table " + Table)) + "\n" + (Number == "" ? "DRAFT • NOT POSTED" : Number + "    " + Date) + "\n" + (Customer == "" ? "Walk-in customer" : Customer) + "\n\n" +
+        return (ShopName == "" ? Shop : ShopName + (ContactText(showAddress,showGstin,showPhone,showEmail) == "" ? "" : "\n" + ContactText(showAddress,showGstin,showPhone,showEmail))) + (OrderMode == "" ? "" : "\n" + OrderMode + (Table == "" ? "" : " • Table " + Table)) + "\n" + (Number == "" ? "DRAFT • NOT POSTED" : Number + "\nDate: " + Date) + "\n" + (Customer == "" ? "Walk-in customer" : Customer) + "\n\n" +
         string.Join("\n", Lines.Select(l => $"{l.Product} {l.Product.Extra()} {(Business.For(l.Product.Kind) == Business.Pharmacy ? "" : IndianDates.Display(l.Product.Expiry))}\nHSN {l.Product.Hsn}   GST {l.Product.Tax / 100m:0.##}% {Money(l.Tax)} {(l.Product.Inclusive ? "included" : "added")}\n{l.Qty / 1000m:0.###} {l.Product.Unit} + {l.FreeQty / 1000m:0.###} free × {Money(l.Rate)}    {Money(l.Gross)}")) +
         "\n\nSubtotal   " + Money(Gross) + "\nDiscount   " + Money(Discount) + "\n" + (Interstate ? "IGST " + Money(Tax) : "CGST " + Money(Tax / 2) + "   SGST " + Money(Tax - Tax / 2)) +
         "\n" + TaxSummary + "   " + Money(AddedTax == 0 ? Tax : AddedTax) + "\nTotal   " + Money(Total) + "\n" + Method + "   " + Money(Total - Upi - Credit) + (Upi > 0 ? "   UPI " + Money(Upi) : "") + (Credit > 0 ? "   Due " + Money(Credit) : "") + (Received > 0 ? "\nTendered   " + Money(Received) : "") + "\nChange   " + Money(Change);

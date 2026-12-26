@@ -8,12 +8,12 @@ public sealed partial class Store
 {
     public void Configure(string shop, string profile, string details, string prefix, string place)
     {
-        Require(Role == "Owner" && shop != "" && prefix != "", "Owner, shop name and prefix required.");
+        Require(Role == "Owner" && shop != "" && prefix != "", "Owner, business name and prefix required.");
         Atomic(() =>
         {
-            Require(profile == Get("profile"), "Shop type is fixed at creation.");
+            Require(profile == Get("profile"), "Business type is fixed at creation.");
             Set("shop", shop); Set("details", details); Set("prefix", prefix); Set("place", place);
-            Audit("Shop settings updated");
+            Audit("Business settings updated");
         });
     }
     public void ChangeRole(string name, string role)

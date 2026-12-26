@@ -17,7 +17,7 @@ public sealed partial class Store
             var temp = Path.Combine(folder, Guid.NewGuid() + ".tmp");
             Backup(temp); Inspect(temp); File.Move(temp, path);
         }
-        Require(Inspect(path) == Get("shop"), "Daily snapshot belongs to a different shop.");
+        Require(Inspect(path) == Get("shop"), "Daily snapshot belongs to a different business.");
         var copies = Directory.GetFiles(folder, "daily-????-??-??.db")
             .Where(x => DateTime.TryParseExact(Path.GetFileNameWithoutExtension(x).Substring(6), "yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.None, out _))
             .OrderByDescending(x => x, StringComparer.Ordinal).Skip(keep);

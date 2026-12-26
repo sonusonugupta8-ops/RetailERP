@@ -75,7 +75,7 @@ public sealed partial class Store
 
     void EnsureMedicineTables()
     {
-        Require(Profile == Business.Pharmacy || Profile == Business.Mixed, "Choose a pharmacy or mixed shop.");
+        Require(Profile == Business.Pharmacy || Profile == Business.Mixed, "Choose Pharmacy or Mixed business.");
         if (One("select name from sqlite_master where type='table' and name='medicines'") != "") return;
         Atomic(() =>
         {

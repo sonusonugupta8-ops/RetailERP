@@ -72,8 +72,8 @@ public partial class MainWindow
             db.Dispose();
             home=dir; Start();
             void Choose(string label)=>Form.Children.OfType<Button>().Single(b=>b.Content?.ToString()==label).RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
-            Choose("Create shop");
-            if (DialogTitle.Text != "What kind of shop are you creating?") throw new Exception("Missing shop chooser");
+            Choose("Create business");
+            if (DialogTitle.Text != "What kind of business are you creating?") throw new Exception("Missing shop chooser");
             async Task Shot(string name)
             {
                 await Task.Delay(250);
@@ -83,7 +83,7 @@ public partial class MainWindow
             RequestedThemeVariant = Avalonia.Styling.ThemeVariant.Light;
             await Shot("Shop-setup");
             var choices = (StackPanel)Form.Children[0];
-            choices.Children.OfType<Grid>().SelectMany(x => x.Children.OfType<Button>()).Single(b => b.Content?.ToString() == Business.Mixed.Name).RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
+            choices.Children.OfType<Grid>().SelectMany(x => x.Children.OfType<Button>()).Single(b => b.Content?.ToString() == Business.Mixed.DisplayName).RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
             var fields = Form.Children.OfType<TextBox>().ToArray();
             fields[0].Text = "Synthetic Store"; fields[fields.Length - 1].Text = "test-only";
             ((Button)Actions.Children.Last()).RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
@@ -379,7 +379,7 @@ public partial class MainWindow
             await Shot("Sync-status");Dismiss();
             var original=live;
             Start();await Shot("Shop-start");
-            Choose("Create shop");Setup(Business.Grocery);
+            Choose("Create business");Setup(Business.Grocery);
             var second=Form.Children.OfType<TextBox>().ToArray();
             second[0].Text="Second Shop";second[second.Length-1].Text="other-password";Submit();
             for(int n=0;n<200&&busy;n++)await Task.Delay(100);
@@ -388,12 +388,18 @@ public partial class MainWindow
             if(((Grid)((StackPanel)Form.Children[0]).Children[0]).Children[1] is not TextBlock lockedType || lockedType.Text!="Grocery (locked)")throw new Exception("Billing type not locked");
             await Shot("Locked-type");Dismiss();Go(2);Product(null);
             if(((Grid)((StackPanel)Form.Children[0]).Children[0]).Children[1] is not TextBlock)throw new Exception("Inventory type not locked");Dismiss();
-            Start();Choose("Open shop");await Shot("Shop-list");
+            Start();Choose("Open business");await Shot("Shop-list");
             ((StackPanel)Form.Children[0]).Children.OfType<Button>().Single(b=>b.Content!.ToString()!.Contains("Synthetic Store")).RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
             for(int n=0;n<200&&busy;n++)await Task.Delay(100);
             Form.Children.OfType<TextBox>().Last().Text="test-only";Submit();
             for(int n=0;n<200&&busy;n++)await Task.Delay(100);
             if(!Shell.IsVisible||live!=original||db.Find("A").Stock!=1000||db.One("select count(*) from sales")!="1")throw new Exception("Original shop lost");
+            Go(6);BillDesigner();await Shot("Bill-size");
+            Submit();await Shot("Bill-designer");
+            if(DialogTitle.Text?.StartsWith("Bill designer")!=true || !Form.GetVisualDescendants().OfType<Image>().Any(i=>i.Source!=null))
+                throw new Exception("Designer preview missing");
+            Submit();
+            if(db.InvoiceDesign()==null || db.Get("paper")!="Custom bill")throw new Exception("Designer not saved");
             db.Dispose();
             Directory.Delete(dir, true);
             File.WriteAllText("capture-status.txt", "OK " + IntPtr.Size);

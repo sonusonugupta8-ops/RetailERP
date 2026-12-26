@@ -15,7 +15,7 @@ public static class WindowsInvoicePrinter
     public static string[] Printers() => PrinterSettings.InstalledPrinters.Cast<string>().ToArray();
     public static string DefaultPrinter() => new PrinterSettings().PrinterName;
 
-    public static void Print(string printer, Basket bill, string receipt, string paper, string footer = "")
+    public static void Print(string printer, Basket bill, string receipt, string paper, string footer = "", BillDesign? design = null, string logo = "")
     {
         using var document = new PrintDocument();
         document.PrinterSettings.PrinterName = printer;
@@ -47,10 +47,18 @@ public static class WindowsInvoicePrinter
             lines.Add("TOTAL " + Basket.Money(bill.Total));
         }
         else lines.AddRange(receipt.Split('\n'));
-        var images = paper == CompactInvoice.Paper ? CompactInvoice.Preview(bill,footer) : ReceiptPreview.Pages(receipt,paper);
+        var images = paper == CompactInvoice.Paper || paper == "Custom bill" ? CompactInvoice.Preview(bill,footer,design,logo) : ReceiptPreview.Pages(receipt,paper,logo);
         var pageSize = ReceiptPreview.Size(paper);
+        if (design != null) pageSize = (design.Width*72,design.Height*72);
         if (paper != CompactInvoice.Paper) document.DefaultPageSettings.PaperSize = new PaperSize("RetailERP", (int)Math.Round(pageSize.Width*100/72), (int)Math.Round(pageSize.Height*100/72));
         int index = 0;
+        bool autoHeight = design?.AutoHeight == true || paper=="58mm" || paper=="80mm";
+        document.QueryPageSettings += (_, e) =>
+        {
+            if(!autoHeight)return;
+            using var pageImage=SkiaSharp.SKBitmap.Decode(images[index]);
+            e.PageSettings.PaperSize=new PaperSize("RetailERP roll",(int)Math.Round(pageImage.Width*100/144f),(int)Math.Ceiling(pageImage.Height*100/144f));
+        };
         using var font = new Font("Segoe UI",9);
         using var title = new Font("Segoe UI",14,FontStyle.Bold);
         document.PrintPage += (_, e) =>
@@ -61,7 +69,8 @@ public static class WindowsInvoicePrinter
                 using var stream = new System.IO.MemoryStream(images[index]);
                 using var image = System.Drawing.Image.FromStream(stream);
                 graphics.TranslateTransform(-e.PageSettings.HardMarginX, -e.PageSettings.HardMarginY);
-                graphics.DrawImage(image, new RectangleF(0,0,paper == CompactInvoice.Paper ? 820 : pageSize.Width*100/72,paper == CompactInvoice.Paper ? 600 : pageSize.Height*100/72));
+                if(autoHeight)pageSize=(image.Width/2f,image.Height/2f);
+                graphics.DrawImage(image, new RectangleF(0,0,paper == CompactInvoice.Paper && design == null ? 820 : pageSize.Width*100/72,paper == CompactInvoice.Paper && design == null ? 600 : pageSize.Height*100/72));
                 e.HasMorePages = ++index < images.Count;
                 return;
             }

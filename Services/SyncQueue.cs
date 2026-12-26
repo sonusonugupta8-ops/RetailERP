@@ -94,7 +94,7 @@ public sealed partial class Store
         return Task.Run(async () =>
         {
             using var worker = new Store(path, true);
-            Require(worker.ShopId == expected && worker.DeviceId == replica, "Shop changed during sync.");
+            Require(worker.ShopId == expected && worker.DeviceId == replica, "Business changed during sync.");
             return await worker.SendAsync(transport, cancellation, retry).ConfigureAwait(false);
         }, cancellation);
     }

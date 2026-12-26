@@ -25,6 +25,18 @@ static class FreeInvoiceTests
         Check(store.Find("FREE").Stock==8000,"Duplicate posting changed stock");
         var copy=Basket.Read<Basket>(Basket.Pack(bill));
         Check(copy.ShopName=="Example Medical Store" && copy.Lines[0].StockQty==12000,"Snapshot");
+        var contact=new BusinessContact{Address="Example Road",Gstin="TESTGSTIN",Phone="9876543210",Email="business@example.test"};
+        store.ConfigureBusiness("Example Medical Store","INV","",contact);
+        var contactBill=Basket.Read<Basket>(Basket.Pack(copy));
+        store.FillBusinessSnapshot(contactBill);
+        Check(contactBill.ContactText().Contains(contact.Email),"Missing email");
+        Check(!contactBill.ContactText(false,false,false,false).Any(),"Hidden contact details");
+        Check(copy.ShopDetails.Contains("Example address") && !copy.HasBusinessContact,"Historic invoice contact changed");
+        contact.Address="New address";
+        store.ConfigureBusiness("Example Medical Store","INV","",contact);
+        Check(contactBill.BusinessAddress=="Example Road","Saved contact snapshot changed");
+        var contactDesign=new BillDesign{ShowAddress=false,ShowEmail=false};
+        Check(CompactInvoice.Preview(contactBill,"",contactDesign).Count>0,"Contact visibility rendering");
         string pdf=Path.Combine(directory,"compact.pdf");
         CompactInvoice.Save(pdf,copy,"Thank you");
         Check(CompactInvoice.Preview(copy,"Thank you").Count>0,"Missing visual preview");
@@ -39,6 +51,59 @@ static class FreeInvoiceTests
         CompactInvoice.Save(Path.Combine(directory,"multipage.pdf"),many);
         var pages = CompactInvoice.Preview(many);
         Check(pages.Count > 1, "Invoice did not paginate");
+        var design = new BillDesign { Width=4, Height=6, Title="MY BILL", CenterName=true,
+            Columns=new[]{0,5,11,9}, Footer="Thank you" };
+        string logo;
+        using (var bitmap = new SkiaSharp.SKBitmap(40,40))
+        {
+            bitmap.Erase(SkiaSharp.SKColors.Teal);
+            using var encoded=bitmap.Encode(SkiaSharp.SKEncodedImageFormat.Png,100);
+            logo=Convert.ToBase64String(encoded.ToArray());
+        }
+        store.SaveInvoiceDesign(design,logo);
+        Check(store.Get("paper")=="Custom bill" && store.InvoiceDesign()!.Columns.SequenceEqual(design.Columns),"Saved design");
+        var narrow=CompactInvoice.Preview(copy,design.Footer,design,logo);
+        using(var decoded=SkiaSharp.SKBitmap.Decode(narrow[0]))
+            Check(decoded.Width==576 && decoded.Height==864,"Custom page dimensions");
+        File.WriteAllBytes(Path.Combine(AppContext.BaseDirectory,"designer-sample.png"),narrow[0]);
+        Check(CompactInvoice.Preview(many,design.Footer,design,logo).Count>1,"Custom page continuation");
+        design.Width=8.27f;design.Height=11.69f;
+        CompactInvoice.Save(Path.Combine(directory,"designer-a4.pdf"),copy,design.Footer,design,logo);
+        File.WriteAllBytes(Path.Combine(AppContext.BaseDirectory,"designer-a4.png"),CompactInvoice.Preview(copy,design.Footer,design,logo)[0]);
+        Check(ReceiptPreview.Pages(copy.Receipt(),"80mm",logo).Count>0,"Thermal logo");
+        design.Width=3.15f;design.AutoHeight=true;design.Columns=new[]{0,5,7,11};
+        var roll=CompactInvoice.Preview(copy,"Thank you",design,logo);
+        var longRoll=CompactInvoice.Preview(many,"Thank you",design,logo);
+        using(var shortImage=SkiaSharp.SKBitmap.Decode(roll[0]))
+        using(var longImage=SkiaSharp.SKBitmap.Decode(longRoll[0]))
+        {
+            Check(shortImage.Width==454 && longImage.Height>shortImage.Height,"Automatic receipt height");
+        }
+        CompactInvoice.Save(Path.Combine(directory,"auto-roll.pdf"),copy,"Thank you",design,logo);
+        var content=System.Text.Encoding.ASCII.GetString(File.ReadAllBytes(Path.Combine(directory,"auto-roll.pdf")));
+        Check(content.Contains("/MediaBox"),"Roll PDF missing");
+        design.ShowSubtotal=design.ShowDiscount=design.ShowTaxableValue=false;
+        design.ShowCgst=design.ShowSgst=design.ShowIgst=design.ShowTotalGst=false;
+        design.ShowPaidQuantity=design.ShowFreeQuantity=design.ShowTaxIncluded=false;
+        store.SaveInvoiceDesign(design,logo);
+        var hidden=store.InvoiceDesign()!;
+        Check(!hidden.ShowSubtotal && !hidden.ShowSgst && !hidden.ShowPaidQuantity && !hidden.ShowTaxIncluded,"Summary settings not saved");
+        var hiddenPages=CompactInvoice.Preview(copy,"Thank you",hidden,logo);
+        using(var shown=SkiaSharp.SKBitmap.Decode(roll[0]))
+        using(var removed=SkiaSharp.SKBitmap.Decode(hiddenPages[0]))
+            Check(removed.Height<shown.Height,"Hidden summaries still take up space");
+        Check(copy.Total==bill.Total && copy.Tax==bill.Tax,"Visibility changed amounts");
+        hidden.ShowBusinessName=false;
+        store.SaveInvoiceDesign(hidden,logo);
+        Check(!store.InvoiceDesign()!.ShowBusinessName,"Business name visibility not saved");
+        Check(CompactInvoice.Preview(copy,"",hidden,logo).Count>0,"Logo-only header failed");
+        hidden.ShowLogo=false;
+        Check(CompactInvoice.Preview(copy,"",hidden,logo).Count>0,"Hidden header failed");
+        var shortThermal=ReceiptPreview.Pages("Business\nOne item","80mm");
+        var longThermal=ReceiptPreview.Pages("Business\n"+string.Join("\n",Enumerable.Repeat("Item",60)),"80mm");
+        using(var shortImage=SkiaSharp.SKBitmap.Decode(shortThermal[0]))
+        using(var longImage=SkiaSharp.SKBitmap.Decode(longThermal[0]))
+            Check(longImage.Height>shortImage.Height,"Thermal height stayed fixed");
         Check(store.Refund(bill.Id,"FREE",2000)==1575,"Partial return allocation");
         Check(store.Refund(bill.Id,"FREE",10000)==7875 && store.Reconcile()=="Balanced","Remaining refund or accounting");
         var excessive=new Basket();excessive.Add(store.Find("FREE"),7000);excessive.Lines[0].FreeQty=2000;

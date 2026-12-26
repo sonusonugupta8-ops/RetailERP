@@ -92,7 +92,7 @@ public partial class MainWindow
     static readonly string[] ProductLabels = new[] { "SKU • unique per lot / variant", "Barcode", "Product name", "Type", "Size / shade / style", "Unit", "Batch", "Expiry DD-MM-YYYY", "Serial / IMEI", "HSN", "GST %", "Rate ₹", "Cost ₹", "MRP ₹", "Opening stock", "Low stock threshold", "Brand, rack and other details", "Base units per pack / strip", "Category", "Brand", "Manufacturer", "Composition / strength", "Rack", "Colour / fabric", "Warranty", "Bulk threshold (base units)", "Bulk rate ₹", "Lot group ID", "Packs per box" };
     void Product(Item? existing, Medicine? seed=null)
     {
-        var p = existing ?? new Item { Kind = DefaultType.Name, Unit = DefaultType.Unit };
+        var p = existing ?? new Item { Sku = db.NewSku(), Kind = DefaultType.Name, Unit = DefaultType.Unit };
         var labels = ProductLabels;
         var values = new[] { p.Sku, p.Code, p.Name, p.Kind, p.Variant, p.Unit, p.Batch, IndianDates.Display(p.Expiry), p.Serial, p.Hsn, N(p.Tax), N(p.Rate), N(p.Cost), N(p.Mrp), N(p.Stock, 1000), N(p.Minimum, 1000), p.Details, p.PackSize.ToString(), p.Category, p.Brand, p.Manufacturer, p.Composition, p.Rack, p.Color, p.Warranty, N(p.BulkQty, 1000), N(p.BulkRate), p.LotGroup, p.PacksPerBox.ToString() };
         var fields = values.Select((v, i) => Box(labels[i], v)).ToArray();
@@ -124,7 +124,7 @@ public partial class MainWindow
             fields[2].Text=m.Name;fields[4].Text=m.Strength;fields[21].Text=m.Composition;
             fields[5].Text=m.Unit;fields[20].Text=m.Manufacturer;dosage.Text=m.Form;
             unitPicker.Refresh(true);
-            if(V(fields[0])=="")fields[0].Text="MED-"+Guid.NewGuid().ToString("N").Substring(0,12).ToUpperInvariant();
+            if(V(fields[0])=="")fields[0].Text=db.NewSku();
         }
         var tools=Stack(Row("*,*",B("Choose medicine",()=>MedicineCatalogue(FillMedicine),true),
             B("＋ New medicine",()=>MedicineForm(FillMedicine,V(fields[2])))));
@@ -142,7 +142,17 @@ public partial class MainWindow
         box.Children.Add(columns);
         box.Children.Add(extra);
         box.Fit = height => FitStock(box,sections,height);
-        track.IsCheckedChanged += (_, _) => { controls[14].IsVisible = track.IsChecked == true; };
+        void ShowTrackedFields()
+        {
+            controls[14].IsVisible = track.IsChecked == true;
+            if (selector.SelectedItem == Business.Restaurant)
+            {
+                controls[6].IsVisible = controls[7].IsVisible = track.IsChecked == true;
+                captions[6].Text = "Batch (optional)";
+                captions[7].Text = "Expiry DD-MM-YYYY (optional)";
+            }
+        }
+        track.IsCheckedChanged += (_, _) => { ShowTrackedFields(); box.Fit(Bounds.Height); };
         var attributes = p.Attributes.ToDictionary(x => x.Name, x => Box(x.Name, x.Value), StringComparer.OrdinalIgnoreCase);
         if (existing == null) incl.IsChecked = initial == Business.Pharmacy;
         var previous = initial;
@@ -238,6 +248,7 @@ public partial class MainWindow
                     extra.Children.Add(Stack(T(category.Name, 15, true), button));
                 }
             }
+            ShowTrackedFields();
             extra.IsVisible = extra.Children.Count>0;
             box.Fit(Bounds.Height);
         }
@@ -247,8 +258,9 @@ public partial class MainWindow
         Dialog(existing==null ? initial==Business.Pharmacy?"Add medicine stock":"Add product" : "Edit product", PreviousDialog(), "Save", () =>
         {
             if(existing==null){
+                if (F(0) == "") fields[0].Text = db.NewSku();
                 foreach(var i in new[]{2,0,5,14,12,6,8}){
-                    if(i==5 && previous==Business.Pharmacy || i==14 && track.IsChecked != true)continue;
+                    if(i==5 && previous==Business.Pharmacy || i==14 && track.IsChecked != true || i==6 && previous==Business.Restaurant)continue;
                     if(controls[i].IsVisible&&F(i)==""){
                         Control target = i==5 ? unitPicker.FocusTarget : fields[i];
                         target.Focus();target.BringIntoView();
@@ -270,6 +282,7 @@ public partial class MainWindow
             if(previous==Business.Pharmacy){
                 product.DosageForm=V(dosage)==""?null:V(dosage);
                 if(existing==null){
+
                     Require(product.Batch!=""&&string.CompareOrdinal(product.Expiry,Store.Today)>=0,
                         "Enter a batch and a valid, unexpired date.");
                 }
@@ -296,11 +309,20 @@ public partial class MainWindow
             selection.Clear();
             rows.Children.Clear();
             results.Offset = default;
+            if (!choose) rows.Children.Add(ReportRow("1.5*,*,20",new Control[]{T(kind+" name",14,true),T("Phone",14,true),T("")},true));
             if (choose && V(q) == "") rows.Children.Add(selection.Add(B("Walk-in customer", () => Pick(""))));
             foreach (var r in db.Rows("select name,phone from parties where kind=@0 and (name like @1 or phone like @1) order by name collate nocase limit 50", kind, V(q) + "%"))
-                rows.Children.Add(selection.Add(B(r[0] + "   " + r[1], () => { if (choose) Pick(r[0]); else Ledger(r[0], supplier); })));
+            {
+                var party = B("", () => { if (choose) Pick(r[0]); else Ledger(r[0], supplier); });
+                party.HorizontalContentAlignment = Avalonia.Layout.HorizontalAlignment.Stretch;
+                party.Padding = new Avalonia.Thickness(0);
+                party.Background = Avalonia.Media.Brushes.Transparent;
+                party.BorderThickness = new Avalonia.Thickness(0);
+                party.Content = ReportRow("1.5*,*,20",new Control[]{T(r[0],15,true),T(r[1]==""?"—":r[1],14),T("›",18)});
+                rows.Children.Add(selection.Add(party));
+            }
             if (choose || V(q) != "") selection.Highlight(0);
-            if (rows.Children.Count == 0) rows.Children.Add(T("No matching records."));
+            if (rows.Children.Count == (choose ? 0 : 1)) rows.Children.Add(T("No matching records."));
         }
         q.PropertyChanged += (_, e) => { if (e.Property == TextBox.TextProperty) Guard(Load); };
         Load();
@@ -344,7 +366,7 @@ public partial class MainWindow
         var days = Enumerable.Range(0, 7).Select(x => date.AddDays(x - 6)).ToArray();
         var totals = days.Select(day => long.Parse(db.One("select coalesce(sum(total),0) from sales where day=@0", day.ToString("yyyy-MM-dd")))).ToArray();
         box.Children.Add(Row("*,*,*,*,*,*,*", days.Select((day, i) => Stack(T(day.ToString("ddd")), new ProgressBar { Minimum = 0, Maximum = Math.Max(1, totals.Max()), Value = totals[i], Height = 6 }, T(Money(totals[i]), 14, true))).ToArray()));
-        box.Children.Add(Row("*,*", B(profile.Name + " • Stock by type", ProfileStock), B("Sales by product type", () => Detail(13))));
+        box.Children.Add(Row("*,*", B(profile.DisplayName + " • Stock by type", ProfileStock), B("Sales by product type", () => Detail(13))));
         if (db.One("select sku from items where stock>0 and expiry<>'' limit 1") != "" || profile.Optional.Contains(7))
             box.Children.Add(T("Expiry within 60 days or overdue", 18, true));
         foreach (var r in db.Rows("select name,expiry from items where stock>0 and expiry<>'' and expiry<=date('now','+60 days') order by expiry limit 15")) box.Children.Add(T(r[0] + "    " + IndianDates.Display(r[1])));
@@ -433,7 +455,7 @@ public partial class MainWindow
     void Settings()
     {
         void Flag(string key, bool current) { db.Set(key, current ? "0" : "1"); EnterShop(); }
-        var box = Stack(T(db.Get("shop") + "   •   " + db.Get("profile"), 18, true), B("Toggle compact rows", () => Flag("compact", compact)), B("Toggle dark theme", () => Flag("dark", RequestedThemeVariant == ThemeVariant.Dark)), B("Sign out / switch shop", Start));
+        var box = Stack(T(db.Get("shop") + "   •   " + db.Profile.DisplayName, 18, true), B("Toggle compact rows", () => Flag("compact", compact)), B("Toggle dark theme", () => Flag("dark", RequestedThemeVariant == ThemeVariant.Dark)), B("Sign out / switch business", Start));
         box.Children.Add(T("Start screen", 17, true)); box.Children.Add(Row("*,*", B("Overview", () => { db.Set("start-" + db.User, "Overview"); Go(6); }), B("Billing", () => { db.Set("start-" + db.User, "Billing"); Go(6); })));
         if (demo) box.Children.Add(B("Load sample sale", () => { if (Cart.Lines.Count > 0) db.Draft(Cart, "Held"); Cart = db.Demo(); Go(1); }));
         box.Children.Add(B("Keyboard shortcuts", Keyboard)); Admin(box); Page.Content = new ScrollViewer { Content = box };

@@ -21,7 +21,7 @@ public partial class MainWindow
     {
         if (demo || db.Role != "Owner") return;
         var info = Stack(T("Pending changes   " + db.PendingChanges, 18, true),
-            T("Shop ID   " + db.ShopId), T("Device ID   " + db.DeviceId),
+            T("Business ID   " + db.ShopId), T("Device ID   " + db.DeviceId),
             T("Last acknowledgement   " + (db.LastAckUtc == "" ? "None" : IndianDates.Timestamp(db.LastAckUtc))));
         if (db.ConflictEvent != "")
             info.Children.Add(T("Sync paused. The server history differs. Keep this database and reconcile the server before retrying. First pending event: " + db.ConflictEvent));
@@ -35,14 +35,14 @@ public partial class MainWindow
         }
         else if (!Configured)
         {
-            info.Children.Add(T("No server configured for this shop. Your data stays on this computer. Local billing and backups continue."));
+            info.Children.Add(T("No server configured for this business. Your data stays on this computer. Local billing and backups continue."));
         }
         else if (db.ConflictEvent == "")
         {
             var url = Environment.GetEnvironmentVariable("RETAILERP_SYNC_URL")!;
             info.Children.Add(T("Destination • " + url));
             info.Children.Add(B("Connect for this session", () => Ask("Start automatic uploads?",
-                "This sends shop records including customer, invoice, prescription and draft details to " + url + ". Only continue with an authorised server. Signing out stops uploads.",
+                "This sends business records including customer, invoice, prescription and draft details to " + url + ". Only continue with an authorised server. Signing out stops uploads.",
                 () =>
                 {
                     sender = new HttpsSync(url, db.ShopId, Environment.GetEnvironmentVariable("RETAILERP_SYNC_TOKEN")!);

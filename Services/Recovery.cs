@@ -20,7 +20,7 @@ public sealed partial class Store
         input.Open(); using var c = input.CreateCommand();
         c.CommandText = "pragma integrity_check"; Require((string?)c.ExecuteScalar() == "ok", "Invalid backup.");
         c.CommandText = "pragma user_version"; Require(Convert.ToInt32(c.ExecuteScalar()) is 2 or 3, "Unsupported schema.");
-        c.CommandText = "select v from settings where k='shop'"; return c.ExecuteScalar()?.ToString() ?? throw new Exception("Missing shop.");
+        c.CommandText = "select v from settings where k='shop'"; return c.ExecuteScalar()?.ToString() ?? throw new Exception("Missing business.");
     }
     public static void Recover(string file, string target, string user, string password)
     {

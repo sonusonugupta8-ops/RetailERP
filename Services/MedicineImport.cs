@@ -108,7 +108,7 @@ public sealed partial class Store
             var worker = new Store(path, true);
             try
             {
-                Require(worker.ShopId == shop && worker.DeviceId == device, "Shop changed during import.");
+                Require(worker.ShopId == shop && worker.DeviceId == device, "Business changed during import.");
                 worker.User = user;
                 worker.Role = worker.One("select role from users where name=@0", user);
                 Require(worker.Manager, "Manager access required.");

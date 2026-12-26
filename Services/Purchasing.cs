@@ -71,7 +71,7 @@ public sealed partial class Store
                 "This batch already exists. Select it from the product list.");
         }
         p.Batch = line.Batch; p.Expiry = line.Expiry; p.Stock = 0; p.Code = "";
-        p.Sku = "LOT-" + Guid.NewGuid().ToString("N").Substring(0, 12);
+        p.Sku = NewSku();
         p.Cost = Round(line.Net * 1000m / line.Units);
         Save(p);
         return p;

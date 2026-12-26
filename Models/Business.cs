@@ -16,7 +16,8 @@ public sealed class Business
     {
         Name = name; Product = product; Column = column; Unit = unit; Variant = variant; Color = color; Optional = optional;
     }
-    public override string ToString() => Name;
+    public string DisplayName => this == Mixed ? "Mixed business" : Name;
+    public override string ToString() => DisplayName;
     public static readonly Business Pharmacy = new("Pharmacy", "Medicine", "Batch / expiry", "tablet", "Strength", "Colour", 4, 6, 7, 17, 20, 21, 22, 27, 28);
     public static readonly Business Clothing = new("Clothing and sarees", "Garment", "Size / colour", "pc", "Size", "Colour", 4, 23);
     public static readonly Business Restaurant = new("Restaurant", "Menu item", "Category", "pc", "Dish", "Colour");

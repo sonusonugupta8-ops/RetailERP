@@ -76,20 +76,42 @@ public partial class MainWindow
     }
     void Purchases()
     {
-        var box = Stack(Row("*,*", B("Suppliers", () => Parties(false, true)), B("＋ Purchase order", PurchaseEditor, true)), T("Open orders", 19, true));
+        const string columns = "65,1.2*,1.6*,100,1.1*,20";
+        var box = Stack();
+        box.Spacing = 0;
+        void Heading() => box.Children.Add(ReportRow(columns, new Control[] {
+            T("Ref.",14,true), T("Supplier",14,true), T("Product",14,true), ReportAmount("Quantity"), T("Invoice",14,true), T("")
+        }, true));
         void Add(string[] r, bool reverse)
         {
             var item = db.Find(r[2]);
-            box.Children.Add(B("#" + r[0] + "    " + r[1] + "    " + r[2] + "  " + Describe(item) + "    " + N(long.Parse(r[3]), 1000) + " " + item.Unit + "    " + r[4], () =>
+            var button = B("", () =>
             {
                 var q = Box("Quantity", N(long.Parse(r[3]), 1000)); var inv = Box("Invoice number", r[4]); inv.IsReadOnly = reverse;
                 Dialog(reverse ? "Purchase return" : "Receive stock", () => { }, "Confirm", () => { var n = Parse(V(q), 1000); var invoice = V(inv); ConfirmChange(reverse ? "Return stock?" : "Receive inventory?", Describe(item) + "\n" + r[1] + "   " + invoice + "\n" + N(n, 1000) + " " + item.Unit, () => { db.Receive(long.Parse(r[0]), n, invoice, reverse); Go(3); }); }, q, inv);
-            }));
+            });
+            button.HorizontalContentAlignment = Avalonia.Layout.HorizontalAlignment.Stretch;
+            button.Padding = new Avalonia.Thickness(0);
+            button.Background = Avalonia.Media.Brushes.Transparent;
+            button.BorderThickness = new Avalonia.Thickness(0);
+            var product = Stack(T(item.Name,15,true),T(Business.Join(item.Sku,TypeOf(item).Summary(item)),13));
+            product.Spacing = 2;
+            button.Content = ReportRow(columns, new Control[] {
+                T("#"+r[0],14), T(r[1],14,true), product,
+                ReportAmount(N(long.Parse(r[3]),1000)+" "+item.Unit), T(r[4]==""?"—":r[4],14), T("›",18)
+            });
+            box.Children.Add(button);
         }
+        box.Children.Add(T("Open orders", 19, true));
+        Heading();
         foreach (var r in db.Rows("select id,party,sku,qty-received,'' from orders where received<qty order by id desc limit 50")) Add(r, false);
-        box.Children.Add(T("Receipts • select to return", 19, true));
+        var receiptTitle = T("Receipts • select to return",19,true);
+        receiptTitle.Margin = new Avalonia.Thickness(0,18,0,8);
+        box.Children.Add(receiptTitle);
+        Heading();
         foreach (var r in db.Rows("select r.id,party,sku,r.qty-returned,invoice from receipts r join orders o on o.id=r.po order by r.id desc limit 50")) Add(r, true);
-        Page.Content = new ScrollViewer { Content = box };
+        var tools = Row("*,*", B("Suppliers", () => Parties(false, true)), B("＋ Purchase order", PurchaseEditor, true));
+        Page.Content = Down("Auto,*",tools,new ScrollViewer { Content = box });
     }
     void Returns(Basket b)
     {

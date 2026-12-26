@@ -38,15 +38,17 @@ public partial class MainWindow
         {
             var printer = picker.SelectedItem as string ?? throw new Exception("Select a printer.");
             var snapshot = Read<Basket>(Pack(bill));
-            if (snapshot.Number == "") { snapshot.ShopName=db.Get("shop"); snapshot.ShopDetails=db.Get("details")+" "+db.Get("place"); }
+            if (snapshot.Number == "") { db.FillBusinessSnapshot(snapshot); }
             var paper = db.Get("paper");
             var footer = db.Get("footer");
+            var design = paper == "Custom bill" ? db.InvoiceDesign() : null;
+            var logo = db.Get("logo");
             if (remember.IsChecked == true) db.Set("printer",printer);
             Work(() => {
 #if NET10_0_OR_GREATER
                 if (!OperatingSystem.IsWindows()) throw new InvalidOperationException("Direct printing requires Windows.");
 #endif
-                WindowsInvoicePrinter.Print(printer,snapshot,receipt,paper,footer);
+                WindowsInvoicePrinter.Print(printer,snapshot,receipt,paper,footer,design,logo);
             }, () =>
                 Dialog("Sent to printer", () => Preview(bill), null, null, T(printer)));
         },
@@ -54,14 +56,16 @@ public partial class MainWindow
     }
     void SaveInvoice(Basket bill, string receipt)
     {
-        if (db.Get("paper") != CompactInvoice.Paper) { ExportDocument(receipt); return; }
+        if (db.Get("paper") != CompactInvoice.Paper && db.Get("paper") != "Custom bill") { ExportDocument(receipt); return; }
         var snapshot = Read<Basket>(Pack(bill));
-        if (snapshot.Number == "") { snapshot.ShopName=db.Get("shop"); snapshot.ShopDetails=db.Get("details")+" "+db.Get("place"); }
+        if (snapshot.Number == "") { db.FillBusinessSnapshot(snapshot); }
         var footer = db.Get("footer");
+        var design = db.Get("paper") == "Custom bill" ? db.InvoiceDesign() : null;
+        var logo = db.Get("logo");
         var file = Path.Combine(Root,"invoice-"+Guid.NewGuid()+".pdf");
-        Work(() => CompactInvoice.Save(file,snapshot,footer), () =>
+        Work(() => CompactInvoice.Save(file,snapshot,footer,design,logo), () =>
             Dialog("Invoice PDF saved", () => {}, null, null, T(file),
-                T("Print at actual size on 8.2 × 6 inch paper."),
+                T("Print at actual size on the selected paper."),
                 B("Open / Print", () => Process.Start(new ProcessStartInfo(file){UseShellExecute=true}))));
     }
 }
