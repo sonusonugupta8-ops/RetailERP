@@ -15,7 +15,7 @@ public static class WindowsInvoicePrinter
     public static string[] Printers() => PrinterSettings.InstalledPrinters.Cast<string>().ToArray();
     public static string DefaultPrinter() => new PrinterSettings().PrinterName;
 
-    public static void Print(string printer, Basket bill, string receipt, string paper)
+    public static void Print(string printer, Basket bill, string receipt, string paper, string footer = "")
     {
         using var document = new PrintDocument();
         document.PrinterSettings.PrinterName = printer;
@@ -47,12 +47,24 @@ public static class WindowsInvoicePrinter
             lines.Add("TOTAL " + Basket.Money(bill.Total));
         }
         else lines.AddRange(receipt.Split('\n'));
+        var images = paper == CompactInvoice.Paper ? CompactInvoice.Preview(bill,footer) : ReceiptPreview.Pages(receipt,paper);
+        var pageSize = ReceiptPreview.Size(paper);
+        if (paper != CompactInvoice.Paper) document.DefaultPageSettings.PaperSize = new PaperSize("RetailERP", (int)Math.Round(pageSize.Width*100/72), (int)Math.Round(pageSize.Height*100/72));
         int index = 0;
-        using var font = new Font("Arial",9);
-        using var title = new Font("Arial",14,FontStyle.Bold);
+        using var font = new Font("Segoe UI",9);
+        using var title = new Font("Segoe UI",14,FontStyle.Bold);
         document.PrintPage += (_, e) =>
         {
             var graphics = e.Graphics ?? throw new InvalidOperationException("Printer graphics unavailable.");
+            if (images != null)
+            {
+                using var stream = new System.IO.MemoryStream(images[index]);
+                using var image = System.Drawing.Image.FromStream(stream);
+                graphics.TranslateTransform(-e.PageSettings.HardMarginX, -e.PageSettings.HardMarginY);
+                graphics.DrawImage(image, new RectangleF(0,0,paper == CompactInvoice.Paper ? 820 : pageSize.Width*100/72,paper == CompactInvoice.Paper ? 600 : pageSize.Height*100/72));
+                e.HasMorePages = ++index < images.Count;
+                return;
+            }
             float y = 0;
             float width = e.MarginBounds.Width;
             graphics.TranslateTransform(e.MarginBounds.Left - e.PageSettings.HardMarginX,

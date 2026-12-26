@@ -19,6 +19,7 @@ public sealed class Business
     public override string ToString() => Name;
     public static readonly Business Pharmacy = new("Pharmacy", "Medicine", "Batch / expiry", "tablet", "Strength", "Colour", 4, 6, 7, 17, 20, 21, 22, 27, 28);
     public static readonly Business Clothing = new("Clothing and sarees", "Garment", "Size / colour", "pc", "Size", "Colour", 4, 23);
+    public static readonly Business Restaurant = new("Restaurant", "Menu item", "Category", "pc", "Dish", "Colour");
     public static readonly Business Grocery = new("Grocery", "Product", "Unit / batch", "kg", "Pack size", "Colour", 4, 6, 7, 17, 27);
     public static readonly Business Footwear = new("Footwear", "Footwear", "Size / colour", "pair", "Shoe size", "Colour", 4, 23);
     public static readonly Business Cosmetics = new("Cosmetics", "Cosmetic", "Shade / batch", "pc", "Shade", "Finish", 4, 6, 7, 20, 27);
@@ -28,12 +29,13 @@ public sealed class Business
     public static readonly Business General = new("General retail", "Product", "Variant", "pc", "Variant", "Colour", 4, 17);
     public static readonly Business Custom = new("Custom business", "Item", "Details", "pc", "Variant", "Colour");
     public static readonly Business Mixed = new("Mixed shop", "Product", "Details", "pc", "Variant", "Colour");
-    public static readonly Business[] Types = { Pharmacy, Clothing, Grocery, Footwear, Cosmetics, Electronics, Hardware, Wholesale, General, Custom };
+    public static readonly Business[] Types = { Pharmacy, Clothing, Grocery, Footwear, Cosmetics, Electronics, Hardware, Wholesale, General, Custom, Restaurant };
     public static readonly Business[] Shops = Types.Concat(new[] { Mixed }).ToArray();
     public static Business For(string? value, Business? fallback = null)
     {
         var key = (value ?? "").Trim().ToLowerInvariant();
         if (key == "") return fallback ?? General;
+        if (key.StartsWith("restaurant") || key == "dining") return Restaurant;
         if (key.StartsWith("pharm") || key.StartsWith("medic") || key == "chemist") return Pharmacy;
         if (key.StartsWith("cloth") || key.StartsWith("saree") || key == "apparel") return Clothing;
         if (key.StartsWith("grocer") || key == "supermarket") return Grocery;

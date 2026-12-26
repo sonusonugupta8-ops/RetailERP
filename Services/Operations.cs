@@ -84,7 +84,7 @@ public sealed partial class Store
             amount = Share(l.Total); var cost = Share(l.Cost); var tax = Share(l.Tax);
             var quarantine = Business.For(l.Product.Kind, Legacy) == Business.Pharmacy;
             Exec("insert into refunds(sale,sku,qty,total,tax,cost,quarantine,day) values(@0,@1,@2,@3,@4,@5,@6,@7)", id, sku, qty, amount, tax, cost, quarantine ? qty : 0, Today);
-            if (!quarantine) { Exec("update items set stock=stock+@1 where sku=@0", sku, qty); Move(sku, qty, "Return " + b.Number); }
+            if (!quarantine && !l.Product.Untracked) { Exec("update items set stock=stock+@1 where sku=@0", sku, qty); Move(sku, qty, "Return " + b.Number); }
             var due = b.Credit == 0 ? 0 : Math.Min(amount, Outstanding(b.Customer, false).Where(x => x.Reference == b.Number).Sum(x => x.Due));
             Journal(b.Number, b.Customer, "Sales", "Receivable", due);
             Journal(b.Number, b.Customer, "Sales", "Cash", amount - due);

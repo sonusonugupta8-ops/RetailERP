@@ -224,7 +224,7 @@ public partial class MainWindow
                 button.HorizontalContentAlignment = Avalonia.Layout.HorizontalAlignment.Stretch;
                 button.Padding = new Thickness(13,9);
                 button.MinHeight = 58;
-                var medicine = Stack(T(m.Name,16,true));
+                var medicine = Stack(T(m.Name,17,true));
                 medicine.Spacing = 3;
                 var details = Business.Join(m.Strength,m.Form);
                 if (details != "") medicine.Children.Add(T(details,14));

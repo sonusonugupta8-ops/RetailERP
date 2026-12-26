@@ -55,7 +55,14 @@ public partial class MainWindow
             var type = (Business)kind.SelectedItem!; rows.Children.Clear();
             rows.Children.Add(T(type.Name + "   •   " + type.Column + "   •   Available", 17, true));
             var data = db.ProfileRows(type, page);
-            foreach (var p in data) rows.Children.Add(B(p.Sku + "    " + Describe(p) + "    " + N(p.Stock, 1000) + " " + p.Unit, () => Stock(p)));
+            foreach (var p in data)
+            {
+                var item = B("", () => Stock(p));
+                item.Content = Row("*,Auto", Stack(T(p.Name,16,true),
+                    T(p.Sku + "  •  " + TypeOf(p).Summary(p),13)),
+                    Stack(PriceTag(Money(p.Rate)),T(p.Untracked ? "No stock tracking" : N(p.Stock,1000)+" "+p.Unit,13)));
+                rows.Children.Add(item);
+            }
             if (data.Count == 0) rows.Children.Add(T("No matching products on this page."));
         }
         kind.SelectionChanged += (_, _) => { page = 0; Guard(Load); };

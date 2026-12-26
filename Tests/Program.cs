@@ -15,6 +15,8 @@ if (args.Contains("--large-import") || args.Contains("--medicines"))
     finally { Directory.Delete(dir,true); }
     return;
 }
+if (args.Contains("--restaurant")) { try { RestaurantTests.Run(dir); } finally { Directory.Delete(dir,true); } return; }
+if (args.Contains("--invoice-preview")) { try { FreeInvoiceTests.Run(dir); } finally { Directory.Delete(dir,true); } return; }
 var path = Path.Combine(dir, "test.db");
 void Check(bool ok) => Require(ok, "Assertion failed");
 void Reject(Action a) { try { a(); } catch (InvalidOperationException) { return; } throw new Exception("Accepted invalid operation"); }
@@ -185,14 +187,14 @@ using (var s = new Store(mixed))
 {
     s.Login("Owner", "test-only");
     Check(s.Fields(Business.Custom).Length == 2 && s.Visible(Business.Custom).Length == 2);
-    var sold = s.Post(s.Resume(orderId)); Check(sold.Total == 1000 && sold.Receipt().Contains("Summer"));
+    var sold = s.Post(s.Resume(orderId)); Check(sold.Total == Business.Types.Length * 100 && sold.Receipt().Contains("Summer"));
     s.ConfigureFields(Business.Custom, "", Array.Empty<int>()); s.Configure("Mixed", Business.Mixed.Name, "", "MX", "");
     Reject(()=>s.Configure("Mixed", "Clothing", "", "MX", ""));
     Check(s.Find("Custom business").Extra().Contains("Summer"));
     s.Refund(orderId, "Cosmetics", 1000); s.Refund(orderId, "Pharmacy", 1000);
     Check(s.Find("Cosmetics").Stock == 2000 && s.Find("Pharmacy").Stock == 1000);
     var report = s.SalesByType(Store.Today, Store.Today, 0);
-    Check(report.Length == 12 && Array.Exists(report, x => x.Contains("Summer")));
+    Check(report.Length == Business.Types.Length + 2 && Array.Exists(report, x => x.Contains("Summer")));
     s.AddUser("clerk", "test-only", "Cashier"); s.Login("clerk", "test-only");
     Reject(() => s.ConfigureFields(Business.General, "Test", new[] { 4 }));
 }
@@ -280,5 +282,6 @@ MedicineTests.Run(dir);
 MedicineImportTests.Run(dir,false);
 FreeInvoiceTests.Run(dir);
 InclusiveMedicineTests.Run(dir);
+RestaurantTests.Run(dir);
 SyncTests.Run(dir);
 Directory.Delete(dir, true);

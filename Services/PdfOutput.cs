@@ -12,7 +12,7 @@ public static class PdfOutput
         float margin = width > 300 ? 34 : 10;
         using var stream = new FileStream(path, FileMode.CreateNew, FileAccess.Write);
         using var document = SKDocument.CreatePdf(stream) ?? throw new IOException("PDF writer unavailable.");
-        using var font = SKTypeface.FromFamilyName("Arial");
+        using var font = SKTypeface.FromFamilyName("Segoe UI");
         using var paint = new SKPaint { Typeface = font, TextSize = width > 300 ? 11 : 9, IsAntialias = true, Color = SKColors.Black };
         using var image = logo.Length == 0 ? null : SKBitmap.Decode(Convert.FromBase64String(logo));
         var page = new List<string>();

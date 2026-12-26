@@ -40,15 +40,17 @@ public partial class MainWindow
             var snapshot = Read<Basket>(Pack(bill));
             if (snapshot.Number == "") { snapshot.ShopName=db.Get("shop"); snapshot.ShopDetails=db.Get("details")+" "+db.Get("place"); }
             var paper = db.Get("paper");
+            var footer = db.Get("footer");
             if (remember.IsChecked == true) db.Set("printer",printer);
             Work(() => {
 #if NET10_0_OR_GREATER
                 if (!OperatingSystem.IsWindows()) throw new InvalidOperationException("Direct printing requires Windows.");
 #endif
-                WindowsInvoicePrinter.Print(printer,snapshot,receipt,paper);
+                WindowsInvoicePrinter.Print(printer,snapshot,receipt,paper,footer);
             }, () =>
                 Dialog("Sent to printer", () => Preview(bill), null, null, T(printer)));
-        }, T("Printer"), picker, remember);
+        },
+            T("Printer"), picker, remember);
     }
     void SaveInvoice(Basket bill, string receipt)
     {

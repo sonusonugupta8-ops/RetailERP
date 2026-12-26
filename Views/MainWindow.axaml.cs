@@ -84,6 +84,7 @@ public partial class MainWindow : Window
     }
     static string N(long x, int scale = 100) => (x / (decimal)scale).ToString("0.###", CultureInfo.InvariantCulture);
     static TextBlock T(string s, double size = 15, bool bold = false) => new() { Text = s, FontSize = size, FontWeight = bold ? FontWeight.SemiBold : FontWeight.Normal, VerticalAlignment = VerticalAlignment.Center, TextWrapping = TextWrapping.Wrap };
+    static Border PriceTag(string amount) => new() { Background = Brush.Parse("#22008F86"), CornerRadius = new CornerRadius(7), Padding = new Thickness(8,4), Child = T(amount, 16, true) };
     static TextBox Box(string hint, string value = "") => new() { Watermark = hint, Text = value };
     static string V(TextBox t) => t.Text?.Trim() ?? "";
     static StackPanel Stack(params Control[] items) { var s = new StackPanel { Spacing = 10 }; foreach (var i in items) s.Children.Add(i); return s; }

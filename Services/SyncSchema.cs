@@ -78,7 +78,7 @@ public sealed partial class Store
             : alias + "." + column;
         string Payload(string alias) => "json_object(" + string.Join(",", columns.Split(' ').Select(c => "'" + c + "'," + Value(alias, c))) + ")";
         string Include(string alias) => table == "settings"
-            ? $"({alias}.k in ('shop','profile','original-profile','prefix','details','place','month','footer','paper','logo') or {alias}.k glob 'photo-*' or {alias}.k glob 'price/*' or {alias}.k glob 'fields/*' or {alias}.k glob 'visible/*' or {alias}.k glob 'sequence[0-9]*')"
+            ? $"({alias}.k in ('shop','profile','original-profile','prefix','details','place','month','footer','paper','logo','restaurant-categories','restaurant-tables') or {alias}.k glob 'photo-*' or {alias}.k glob 'price/*' or {alias}.k glob 'fields/*' or {alias}.k glob 'visible/*' or {alias}.k glob 'sequence[0-9]*')"
             : "1";
         const string insert = "insert into sync_outbox(replica,batch,entity,uid,revision,operation,payload) ";
         if (!log)

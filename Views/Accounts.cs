@@ -37,7 +37,7 @@ public partial class MainWindow
         var sku = Box("Sales • SKU"); var batch = Box("Batch"); var actor = Box("Operator"); var payment = Box("Payment account");
         var choices = new[] { "Trial balance", "Cashbook", "Journal", "Sales", "Returns", "Purchases", "Stock", "GST", "Outstanding", "Margin", "Expiry", "Profit and loss", "Balance sheet", "Sales by product type" };
         if (on.HasValue) start.Text = end.Text = on.Value.ToString("dd-MM-yyyy");
-        var which = new ComboBox { ItemsSource = choices, SelectedIndex = report };
+        var which = new ComboBox { ItemsSource = choices, SelectedIndex = report, HorizontalAlignment = Avalonia.Layout.HorizontalAlignment.Stretch };
         var queries = new[]{
         "select account,sum(value) from journal where day between @0 and @1 group by account",
         "select day,ref,party,value from journal where account='Cash' and day between @0 and @1",
@@ -65,12 +65,47 @@ public partial class MainWindow
             var rows = db.Rows("select * from (" + queries[i] + ") limit 100 offset @2", filters);
             return rows.Select(r => { if (i is 1 or 2 or 3 or 4 or 5 or 7 or 9) r[0] = IndianDates.Display(r[0]); if (i == 10) r[2] = IndianDates.Display(r[2]); var k = r.Length - 1; r[k] = i == 6 || i == 10 ? N(long.Parse(r[k]), 1000) : Money(long.Parse(r[k])); return string.Join("    |    ", r); }).ToArray();
         }
+        string[] headings = {
+            "Account|Balance", "Date|Reference|Party|Amount", "Date|Operator|Reference|Party|Account|Amount",
+            "Date|Invoice|Customer|Amount", "Date|Invoice|SKU|Refund", "Date|Reference|Supplier|Amount",
+            "SKU|Product|Stock", "Date|Invoice|GST", "Party|Account|Balance", "Date|SKU|Margin",
+            "SKU|Product|Expiry|Stock", "Account|Amount", "Account|Balance",
+            "Date|Invoice|Type|Product|Details|Attributes|Quantity|Amount"
+        };
+        log.Spacing = 0;
+        var results = new ScrollViewer { Content = log, HorizontalScrollBarVisibility = Avalonia.Controls.Primitives.ScrollBarVisibility.Auto };
+        var status = T("", 14);
+        var previous = new Button { Content = "Previous" };
+        var next = new Button { Content = "Next" };
+        previous.Click += (_, _) => Guard(() => { page = Math.Max(0, page - 1); Load(); });
+        next.Click += (_, _) => Guard(() => { page++; Load(); });
         void Load()
         {
-            log.Children.Clear(); var rows = Data(which.SelectedIndex, Filters());
-            log.Children.Add(T(choices[which.SelectedIndex] + "   •   Page " + (page + 1), 20, true));
-            foreach (var r in rows) log.Children.Add(T(r));
-            if (rows.Length == 0) log.Children.Add(T("No records."));
+            int index = which.SelectedIndex;
+            var rows = Data(index, Filters());
+            var labels = headings[index].Split('|');
+            int last = labels.Length - 1;
+            string widths = string.Join(",", labels.Select((name, i) => i == last ? "135" :
+                name == "Date" || name == "Expiry" ? "105" : name == "Quantity" ? "100" : "*"));
+            log.MinWidth = labels.Length > 4 ? labels.Length * 132 : 480;
+            log.Children.Clear();
+            results.Offset = default;
+            status.Text = "Page " + (page + 1) + "   •   " + rows.Length + (rows.Length == 1 ? " record" : " records");
+            previous.IsEnabled = page > 0;
+            next.IsEnabled = rows.Length == 100;
+            log.Children.Add(ReportRow(widths, labels.Select((name,i) => (Control)(i == last ? ReportAmount(name) : T(name,14,true))).ToArray(), true));
+            foreach (var record in rows)
+            {
+                var values = record.Split(new[] { "    |    " }, StringSplitOptions.None);
+                if (values.Length != labels.Length)
+                {
+                    log.Children.Add(T(record));
+                    continue;
+                }
+                var cells = values.Select((value,i) => (Control)(i == last ? ReportAmount(value) : T(value,14))).ToArray();
+                log.Children.Add(ReportRow(widths, cells));
+            }
+            if (rows.Length == 0) log.Children.Add(T("No records for this selection."));
         }
         void Expense()
         {
@@ -108,9 +143,12 @@ public partial class MainWindow
         var filters = Row("*,*,*,*", sku, batch, actor, payment); filters.IsVisible = report == 3;
         which.SelectionChanged += (_, _) => filters.IsVisible = which.SelectedIndex == 3;
         void Range(DateTime from) { start.Text = from.ToString("dd-MM-yyyy"); end.Text = DateTime.Today.ToString("dd-MM-yyyy"); page = 0; Load(); }
-        Page.Content = Down("Auto,Auto,Auto,Auto,*", Row("*,*,*,Auto", which, DateField(start), DateField(end), B("Apply", () => { page = 0; Load(); }, true)), filters,
-        Row("*,*,*", B("Today", () => Range(DateTime.Today)), B("This month", () => Range(DateTime.Today.AddDays(1 - DateTime.Today.Day))), B("This year", () => Range(new DateTime(DateTime.Today.Year, 1, 1)))),
-        Row("*,*,*,*,*", B("Expense", Expense), B("Previous", () => { page = Math.Max(0, page - 1); Load(); }), B("Next", () => { page++; Load(); }), B("Export CSV", () => Export()), B("Full PDF", () => Export(true))), new ScrollViewer { Content = log });
+        var dates = Row("*,*,Auto", DateField(start), DateField(end), B("Apply", () => { page = 0; Load(); }, true));
+        var periods = Row("Auto,Auto,Auto,*,Auto", B("Today", () => Range(DateTime.Today)),
+            B("This month", () => Range(DateTime.Today.AddDays(1 - DateTime.Today.Day))),
+            B("This year", () => Range(new DateTime(DateTime.Today.Year, 1, 1))), T(""), B("Expense", Expense));
+        var actions = Row("Auto,Auto,*,Auto,Auto", previous, next, status, B("Export CSV", () => Export()), B("Full PDF", () => Export(true)));
+        Page.Content = Down("Auto,Auto,Auto,Auto,*,Auto", which, dates, filters, periods, results, actions);
         Load();
     }
 }

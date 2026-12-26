@@ -14,6 +14,7 @@ public class Item
     public string Sku = "", Code = "", Name = "", Variant = "", Unit = "pc", Batch = "", Expiry = "", Kind = "", Details = "", Hsn = "", Serial = "";
     public string LotGroup = "";
     public string? DosageForm;
+    public bool Untracked;
     public long PacksPerBox = 1;
     public long PackSize = 1, BulkQty, BulkRate;
     public string Category = "", Brand = "", Manufacturer = "", Composition = "", Rack = "", Color = "", Warranty = "";
@@ -30,7 +31,7 @@ public class Line
     public long Rate => ContractRate > 0 ? ContractRate : Product.BulkQty > 0 && Qty >= Product.BulkQty ? Product.BulkRate : Product.Rate;
     public long Gross => Basket.Round(Rate * (decimal)Qty / 1000);
     public long Total => Gross - Discount + (Product.Inclusive ? 0 : Tax);
-    public long Cost => Basket.Round(Product.Cost * (decimal)StockQty / 1000);
+    public long Cost => Product.Untracked ? 0 : Basket.Round(Product.Cost * (decimal)StockQty / 1000);
 }
 public class Basket
 {
@@ -38,6 +39,7 @@ public class Basket
     public string ShopName = "", ShopDetails = "";
     public string ExchangeOf = "", Prescription = "", Prescriber = "";
     public bool Interstate;
+    public string OrderMode = "", Table = "";
     public long Discount, Received, Upi, Credit;
     // -1 keeps the original fixed tender behaviour for older drafts and full payment.
     public long PaidNow = -1;
@@ -94,7 +96,7 @@ public class Basket
     public string Receipt()
     {
         Calculate();
-        return Shop + "\n" + (Number == "" ? "DRAFT • NOT POSTED" : Number + "    " + Date) + "\n" + (Customer == "" ? "Walk-in customer" : Customer) + "\n\n" +
+        return Shop + (OrderMode == "" ? "" : "\n" + OrderMode + (Table == "" ? "" : " • Table " + Table)) + "\n" + (Number == "" ? "DRAFT • NOT POSTED" : Number + "    " + Date) + "\n" + (Customer == "" ? "Walk-in customer" : Customer) + "\n\n" +
         string.Join("\n", Lines.Select(l => $"{l.Product} {l.Product.Extra()} {(Business.For(l.Product.Kind) == Business.Pharmacy ? "" : IndianDates.Display(l.Product.Expiry))}\nHSN {l.Product.Hsn}   GST {l.Product.Tax / 100m:0.##}% {Money(l.Tax)} {(l.Product.Inclusive ? "included" : "added")}\n{l.Qty / 1000m:0.###} {l.Product.Unit} + {l.FreeQty / 1000m:0.###} free × {Money(l.Rate)}    {Money(l.Gross)}")) +
         "\n\nSubtotal   " + Money(Gross) + "\nDiscount   " + Money(Discount) + "\n" + (Interstate ? "IGST " + Money(Tax) : "CGST " + Money(Tax / 2) + "   SGST " + Money(Tax - Tax / 2)) +
         "\n" + TaxSummary + "   " + Money(AddedTax == 0 ? Tax : AddedTax) + "\nTotal   " + Money(Total) + "\n" + Method + "   " + Money(Total - Upi - Credit) + (Upi > 0 ? "   UPI " + Money(Upi) : "") + (Credit > 0 ? "   Due " + Money(Credit) : "") + (Received > 0 ? "\nTendered   " + Money(Received) : "") + "\nChange   " + Money(Change);

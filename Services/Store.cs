@@ -130,7 +130,7 @@ public sealed partial class Store : IDisposable
     {
         var exact = Rows("select data,stock from items where (code=@0 or sku=@0) and active=1", s);
         if (!inventory && exact.Count > 0) return exact.Select(Load).ToList();
-        if (!inventory) return Rows(@"select data,stock from items where active=1 and stock>0 and (expiry='' or expiry>=@1)
+        if (!inventory) return Rows(@"select data,stock from items where active=1 and (stock>0 or instr(data,'<Untracked>true</Untracked>')>0) and (expiry='' or expiry>=@1)
         and (name like @0 or sku like @0 or code like @0)
         order by case when expiry='' then '9999' else expiry end,name limit 30", s + "%", Today).Select(Load).ToList();
         return Rows(@"select data,stock from items where (@1=0 or (@1=1 and active=1 and stock<=minimum) or (@1=2 and expiry<>'' and expiry<=date('now','localtime','+60 days')) or (@1=3 and active=0) or (@1=4 and active=1)) and (name like @0 or sku like @0 or code like @0)
@@ -183,6 +183,12 @@ public sealed partial class Store : IDisposable
     public void Draft(Basket b, string state = "Active")
     {
         Require(User != "", "Login required.");
+        if (b.OrderMode == "Dine-in" && b.Table != "")
+            foreach (var row in Rows("select data from drafts where id<>@0 and state in (\u0027Active\u0027,\u0027Held\u0027)", b.Id))
+            {
+                var other = Read<Basket>(row[0]);
+                Require(other.OrderMode != "Dine-in" || other.Table != b.Table, "Table is occupied. Open its existing order.");
+            }
         if (One("select id from sales where id=@0", b.Id) == "") Exec("insert into drafts values(@0,@1,@2) on conflict(id) do update set state=excluded.state,data=excluded.data", b.Id, state, Pack(b));
     }
     public Basket? Resume(string id = "")
@@ -199,6 +205,7 @@ public sealed partial class Store : IDisposable
         {
             var prior = One("select data from sales where id=@0", b.Id);
             if (prior != "") { b = Read<Basket>(prior); return; }
+            Require(Profile != Business.Restaurant || b.OrderMode == "Takeaway" || b.OrderMode == "Dine-in" && b.Table != "", "Select dine-in and a table, or takeaway.");
             Require(b.Lines.Count > 0 && (Manager || b.Discount == 0), "Empty sale or discount requires manager.");
             Price(b, true);
             Require(b.Method == "Cash" || b.Method == "UPI" || b.Method == "Card", "Select payment.");
@@ -215,10 +222,10 @@ public sealed partial class Store : IDisposable
             foreach (var l in b.Lines)
             {
                 var p = Find(l.Product.Sku);
-                Require(!p.Inactive && p.Stock >= l.StockQty && (p.Expiry == "" || string.CompareOrdinal(p.Expiry, Today) >= 0) && (p.Serial == "" || l.StockQty == 1000), "Unavailable or expired: " + p.Name);
+                Require(!p.Inactive && (p.Untracked || p.Stock >= l.StockQty) && (p.Expiry == "" || string.CompareOrdinal(p.Expiry, Today) >= 0) && (p.Serial == "" || l.StockQty == 1000), "Unavailable or expired: " + p.Name);
                 p.Stock = l.Product.Stock; Require(Pack(p) == Pack(l.Product), "Catalog changed. Re-add " + p.Name);
-                Exec("update items set stock=stock-@1 where sku=@0", p.Sku, l.StockQty);
-                Exec("insert into lines values(@0,@1,@2,@3,@4,@5)", b.Id, p.Sku, l.StockQty, l.Total, l.Cost, l.Tax); Move(p.Sku, -l.StockQty, b.Number);
+                if (!p.Untracked) Exec("update items set stock=stock-@1 where sku=@0", p.Sku, l.StockQty);
+                Exec("insert into lines values(@0,@1,@2,@3,@4,@5)", b.Id, p.Sku, l.StockQty, l.Total, l.Cost, l.Tax); if (!p.Untracked) Move(p.Sku, -l.StockQty, b.Number);
                 Journal(b.Number, b.Customer, "Cost", "Stock", l.Cost);
             }
             Journal(b.Number, b.Customer, b.Method, "Sales", b.Total - b.Upi - b.Credit);

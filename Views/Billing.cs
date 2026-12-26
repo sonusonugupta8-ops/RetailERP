@@ -23,9 +23,10 @@ public partial class MainWindow
         var results = Stack(); var popup = new ScrollViewer { Content = results, MaxHeight = Math.Min(160, Math.Max(75, Bounds.Height - 520)), IsVisible = false };
         void Add(Item p)
         {
-            Require(p.Stock > 0 && (p.Expiry == "" || string.CompareOrdinal(p.Expiry, Services.Store.Today) >= 0), "Out of stock or expired.");
+            Require((p.Untracked || p.Stock > 0) && (p.Expiry == "" || string.CompareOrdinal(p.Expiry, Services.Store.Today) >= 0), "Out of stock or expired.");
             Cart.Add(p); RefreshCart();
         }
+        const string widths = "2.3*,*,162,*,1.1*,40";
         var selection = new SearchSelection();
         var input = search;
         int revision = 0;
@@ -37,7 +38,22 @@ public partial class MainWindow
             var matches = db.Search(term);
             foreach (var p in matches)
             {
-                var unit = B(Describe(p) + "   •   " + p.Sku + "    " + Money(p.Rate) + "    Stock " + N(p.Stock, 1000) + (TypeOf(p)==Business.Pharmacy ? "" : "   " + IndianDates.Display(p.Expiry)), () => Add(p));
+                var unit = B("", () => Add(p));
+                unit.HorizontalContentAlignment = HorizontalAlignment.Stretch;
+                unit.Padding = new Thickness(11, 7);
+                var details = Stack(T(p.Name, 16, true), T(Business.Join(p.Sku, p.Extra()), 13));
+                details.Spacing = 2;
+                var price = PriceTag(Money(p.Rate));
+                price.HorizontalAlignment = HorizontalAlignment.Right;
+                price.VerticalAlignment = VerticalAlignment.Center;
+                price.Padding = new Thickness(0, 4);
+                var summary = TypeOf(p).Summary(p);
+                var stock = p.Untracked ? "" : "Stock " + N(p.Stock, 1000) + " " + p.Unit;
+                var hasActions = p.LotGroup != "" || p.PacksPerBox > 1 || p.PackSize > 1 ||
+                    TypeOf(p) == Business.Pharmacy && Services.Medicine.From(p).Complete;
+                unit.Content = hasActions
+                    ? Row("*,Auto", Stack(T(p.Name, 16, true), T(Business.Join(p.Sku, summary, p.Extra(), stock), 13)), price)
+                    : Row(widths, details, T(summary, 14), T(stock, 14), price, T(""), T(""));
                 selection.Add(unit);
                 Control result=unit;
                 if(TypeOf(p)==Business.Pharmacy && Services.Medicine.From(p).Complete)
@@ -99,7 +115,7 @@ public partial class MainWindow
         var account = db.CustomerCredit(Cart.Customer);
         var canCredit = db.Manager && account.Available > 0;
         Control header = Cart.Customer=="" ? top : Stack(top, CreditStrip(account));
-        const string widths = "2.3*,*,162,*,1.1*,40";
+
         TextBlock Right(string text) { var t = T(text, 16, true); t.HorizontalAlignment = HorizontalAlignment.Right; return t; }
         var kinds = Cart.Lines.Select(x => TypeOf(x.Product)).Distinct().ToArray();
         var billingType = profile == Business.Mixed && kinds.Length == 1 ? kinds[0] : profile;
@@ -133,7 +149,7 @@ public partial class MainWindow
                     label = Row("Auto,*", Picture(p.Sku, art), title);
                 }
                 var remove = B("×", () => { Cart.Lines.Remove(l); if (Cart.Gross < Cart.Discount) Cart.Discount = 0; RefreshCart(); }); ToolTip.SetTip(remove, "Remove " + p.Name);
-                var row = Row(widths, label, T(TypeOf(p).Summary(p)), Stack(Row("40,*,40", B("−", () => Set(l.Qty - 1000)), qty, B("+", () => Set(l.Qty + 1000))), B("Free " + N(l.FreeQty,1000), () => FreeQuantity(l))), Right(Money(l.Rate)), Right(Money(l.Gross)), remove);
+                var row = Row(widths, label, T(TypeOf(p).Summary(p)), Stack(Row("40,*,40", B("−", () => Set(l.Qty - 1000)), qty, B("+", () => Set(l.Qty + 1000))), B("Free " + N(l.FreeQty,1000), () => FreeQuantity(l))), Right(Money(l.Rate)), PriceTag(Money(l.Gross)), remove);
                 row.MinHeight = compact ? 32 : 60; return new Border { Child = row, BorderThickness = new Thickness(0, 0, 0, 1), BorderBrush = Brush.Parse("#5098A9BE") };
             })
         };
@@ -144,9 +160,10 @@ public partial class MainWindow
         var pay = Stack(T("Payment method", 16, true), Row("*,*,*,*", Pay("Cash",1), Pay("UPI",2), Pay("Card",3), PaymentKey(B("More", () => Tender()),6)), T(PaymentSummary()));
         pay.Spacing = 5;
         if (canCredit) pay.Children.Insert(2, PaymentModes(Cart.Credit==0?0:Cart.Credit==Cart.Total?1:2, account.Available, mode=>Tender(mode), billing:true));
-        var sum = Stack(Row("*,Auto", T("Subtotal"), Right(Money(Cart.Gross))), Row("*,Auto", B("Discount   " + Hint(Key.F6), Discount), Right("−" + Money(Cart.Discount))), Row("*,Auto", T("GST in total"), Right(Money(Cart.Tax))), Row("*,Auto", T("Total", 23, true), T(Money(Cart.Total), 27, true)));
+        var sum = Stack(Row("*,Auto", T("Subtotal"), Right(Money(Cart.Gross))), Row("*,Auto", B("Discount   " + Hint(Key.F6), Discount), Right("−" + Money(Cart.Discount))), Row("*,Auto", T("GST in total"), Right(Money(Cart.Tax))), Row("*,Auto", T("Total", 23, true), PriceTag(Money(Cart.Total))));
         var bottom = Row("1.25*,20,*", pay, new Separator { Width = 1, Height = 125 }, sum);
         var footer = Row("*,*,1.65*", B("Ⅱ   Hold    " + Hint(Key.F4), Hold), B("Print    " + Hint(Key.F8), () => Preview(Cart)), B("✓   Complete sale    " + Hint(Key.F10), Checkout, true)); footer.Height = 50; foreach (var c in footer.Children.OfType<Button>()) { c.Height = 48; c.FontSize = 16; }
+        if (profile == Business.Restaurant) header = Stack(RestaurantOrderBar(), header);
         Page.Content = Down("Auto,Auto,Auto,*,Auto,Auto,Auto", header, popup, head, list, add, bottom, footer); FocusSearch();
     }
     void Discount()
@@ -163,7 +180,7 @@ public partial class MainWindow
         if (Cart.Lines.Count > 0) box.Children.Add(B("Save current as quotation", () => SaveAs("Quote")));
         foreach (var r in db.Rows("select id,state,data from drafts where state<>'Active' order by rowid desc limit 50"))
         {
-            var b = Read<Basket>(r[2]); box.Children.Add(B(r[1] + "  " + b.Customer + "  " + Money(b.Total), () => { if (Cart.Lines.Count > 0) db.Draft(Cart, "Held"); Cart = b; RefreshCart(); }));
+            var b = Read<Basket>(r[2]); box.Children.Add(B(r[1] + "  " + (b.Table == "" ? "" : "Table " + b.Table + "  ") + b.Customer + "  " + Money(b.Total), () => { if (Cart.Lines.Count > 0) db.Draft(Cart, "Held"); Cart = b; RefreshCart(); }));
         }
         Dialog("Held sales and quotes", () => { }, null, null, box.Children.Count == 0 ? T("No saved sales") : box);
     }
@@ -191,7 +208,7 @@ public partial class MainWindow
             var returned = db.One("select coalesce(sum(total),0) from refunds where sale=@0", b.Id);
             if (db.One("select sale from refunds where sale=@0", b.Id) != "") receipt += "\nReturned: " + Money(long.Parse(returned));
         }
-        Dialog(b.Number == "" ? "Draft preview" : b.Number + "   •   " + Money(b.Total), () => { if (tab == 1) FocusSearch(); }, b.Number == "" ? "Continue" : "New sale", () => Go(1), T(receipt, 16), Row("*,*", B("Print", () => PrintInvoice(b, receipt)), B("Save PDF", () => SaveInvoice(b, receipt))), b.Number != "" ? Row("*,*", B("Return items", () => Returns(b)), B("Credit notes", () =>
+        Dialog(b.Number == "" ? "Draft preview" : b.Number + "   •   " + Money(b.Total), () => { if (tab == 1) FocusSearch(); }, b.Number == "" ? "Continue" : "New sale", () => Go(1), InvoicePreviewContent(b, receipt), Row("*,*", B("Print", () => PrintInvoice(b, receipt)), B("Save PDF", () => SaveInvoice(b, receipt))), b.Number != "" ? Row("*,*", B("Return items", () => Returns(b)), B("Credit notes", () =>
         {
             var notes = Stack();
             foreach (var row in db.Rows("select id from refunds where sale=@0", b.Id))
@@ -201,5 +218,7 @@ public partial class MainWindow
             }
             Dialog("Credit notes", () => Preview(b), null, null, notes.Children.Count == 0 ? T("No returns") : notes);
         })) : T("Not posted"));
+        if (db.Get("paper") == RetailERP.Services.CompactInvoice.Paper)
+            DialogPanel.Width = Math.Min(1060, Bounds.Width - 40);
     }
 }
