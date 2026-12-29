@@ -19,7 +19,7 @@ public sealed partial class Store
         Require(Manager && qty != 0 && reason != "", "Manager, quantity and reason required.");
         Atomic(() =>
         {
-            var p = Find(sku); Require(p.Serial == "" || qty == -1000, "Serial cannot be restocked by adjustment.");
+            var p = Find(sku); Require(!p.PreparedFood,"Use Available / Sold out for prepared food."); Require(p.Serial == "" || qty == -1000, "Serial cannot be restocked by adjustment.");
             Exec("update items set stock=stock+@1 where sku=@0", sku, qty); Move(sku, qty, reason);
             Journal(reason, "", "Stock", "Adjustments", Round(qty * (decimal)p.Cost / 1000)); Audit(sku + " " + qty + " " + reason);
         });
@@ -28,6 +28,7 @@ public sealed partial class Store
     {
         Require(Manager && qty > 0 && One("select kind from parties where name=@0", supplier) == "Supplier", "Select supplier and positive quantity.");
         var p = Find(sku);
+        Require(!p.PreparedFood,"Prepared food cannot be ordered from a supplier.");
         Exec("insert into orders(party,sku,qty,cost) values(@0,@1,@2,@3)", supplier, p.Sku, qty, p.Cost);
     }
     public void Receive(long id, long qty, string invoice, bool reverse = false)
@@ -65,6 +66,7 @@ public sealed partial class Store
         Atomic(() =>
         {
             Require(One("select sale from refunds where sale=@0", id) == "", "Already returned or voided.");
+            Require(InvoiceStatus(id)=="","This invoice has been cancelled or replaced.");
             var b = Read<Basket>(One("select data from sales where id=@0", id));
             foreach (var l in b.Lines) total += Refund(id, l.Product.Sku, l.StockQty);
             Audit("Void " + b.Number);
@@ -76,6 +78,7 @@ public sealed partial class Store
         long amount = 0;
         Atomic(() =>
         {
+            Require(InvoiceStatus(id)=="","This invoice has been cancelled or replaced.");
             var b = Read<Basket>(One("select data from sales where id=@0", id));
             var l = b.Lines.Single(x => x.Product.Sku == sku);
             var prev = long.Parse(One("select coalesce(sum(qty),0) from refunds where sale=@0 and sku=@1", id, sku));

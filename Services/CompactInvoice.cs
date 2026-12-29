@@ -34,8 +34,9 @@ public static class CompactInvoice
         document.Close();
     }
 
-    public static List<byte[]> Preview(Basket bill, string footer = "", BillDesign? design = null, string logo = "")
+    public static List<byte[]> Preview(Basket bill, string footer = "", BillDesign? design = null, string logo = "", int dpi = 144, bool monochrome = false)
     {
+        float scale=dpi/72f;
         var pages = new List<byte[]>();
         float width=design == null ? Width : design.Width*72;
         using var recorder=new SKPictureRecorder();
@@ -43,14 +44,13 @@ public static class CompactInvoice
             height=>
             {
                 using var picture=recorder.EndRecording();
-                using var surface=SKSurface.Create(new SKImageInfo((int)Math.Ceiling(width*2),(int)Math.Ceiling(height*2)))
+                using var surface=SKSurface.Create(new SKImageInfo((int)Math.Ceiling(width*scale),(int)Math.Ceiling(height*scale)))
                     ?? throw new IOException("Preview unavailable.");
                 surface.Canvas.Clear(SKColors.White);
-                surface.Canvas.Scale(2);
+                surface.Canvas.Scale(scale);
                 surface.Canvas.DrawPicture(picture);
                 using var image=surface.Snapshot();
-                using var data=image.Encode(SKEncodedImageFormat.Png,100);
-                pages.Add(data.ToArray());
+                pages.Add(PrintRaster.Encode(image,monochrome));
             },design,logo);
         return pages;
     }
@@ -82,7 +82,7 @@ public static class CompactInvoice
         string number = bill.Number == "" ? "DRAFT" : bill.Number;
         string date = bill.Date == "" ? DateTime.Today.ToString("dd-MM-yyyy") : bill.Date;
         string customer = bill.Customer == "" ? "Walk-in customer" : bill.Customer;
-        string service = Business.Join(bill.OrderMode, bill.Table == "" ? "" : "Table " + bill.Table);
+        string service = Business.Join(bill.OrderMode, bill.TableLabel());
 
         void Label(string text, float x, float baseline, float size = 8, bool strong = false, bool alignRight = false, bool heavier = false)
         {

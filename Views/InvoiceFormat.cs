@@ -14,7 +14,7 @@ public partial class MainWindow
         Dialog("Free quantity • " + line.Product.Name, () => {}, "Apply", () =>
         {
             long value = Parse(V(quantity),1000);
-            Require(value >= 0 && checked(value + line.Qty) <= db.Find(line.Product.Sku).Stock, "Check free quantity and available stock.");
+            Require(value >= 0 && (line.Product.Untracked || checked(value + line.Qty) <= db.InvoiceAvailableStock(Cart,db.Find(line.Product.Sku))), "Check free quantity and available stock.");
             Require(line.Product.Serial == "" || value == 0, "Serial items cannot have extra free quantity.");
             line.FreeQty = value;
             Dismiss();

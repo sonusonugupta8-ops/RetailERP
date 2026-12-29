@@ -14,15 +14,11 @@ public class MenuCategory
 
 public sealed partial class Store
 {
+    public const string MenuGroupName = "Menu category";
     public List<MenuCategory> MenuCategories()
     {
         var saved = Get("restaurant-categories");
-        if (saved != "") return Read<List<MenuCategory>>(saved);
-        return new List<MenuCategory> {
-            new MenuCategory { Name="Food preference", Options=new List<string>{"Veg","Non-veg"} },
-            new MenuCategory { Name="Food type", Options=new List<string>{"Main course","Fast food","Sweets","Beverages"} },
-            new MenuCategory { Name="Meal time", Options=new List<string>{"Breakfast","Lunch","Dinner"} }
-        };
+        return saved == "" ? new List<MenuCategory>() : Read<List<MenuCategory>>(saved);
     }
 
     public void AddMenuOption(string categoryName, string option)
@@ -37,18 +33,18 @@ public sealed partial class Store
             "Enter an option up to 48 characters without commas.");
         Require(!category.Options.Contains(option, StringComparer.OrdinalIgnoreCase), "This option already exists.");
         category.Options.Add(option);
-        Atomic(() => { Set("restaurant-categories", Pack(categories)); Audit("Added menu option " + categoryName + " / " + option); });
+        Atomic(() => { Set("restaurant-categories", Pack(categories)); Set("fields/menu-categories-customized","1"); Audit("Added menu option " + categoryName + " / " + option); });
     }
 
     public void SaveMenuCategories(List<MenuCategory> categories)
     {
         Require(Role=="Owner","Only the owner can change menu categories.");
         Require(categories.Count<=30 && categories.All(c=>!string.IsNullOrWhiteSpace(c.Name) &&
-            c.Name.Length<=48 && c.Options.Count>0 && c.Options.Count<=50 &&
+            c.Name.Length<=48 && c.Options.Count<=50 &&
             c.Options.All(v=>!string.IsNullOrWhiteSpace(v) && v.Length<=48 && !v.Contains(",")) &&
             c.Options.Distinct(StringComparer.OrdinalIgnoreCase).Count()==c.Options.Count) &&
             categories.Select(c=>c.Name).Distinct(StringComparer.OrdinalIgnoreCase).Count()==categories.Count,
             "Use unique category names and options. Enter one option per line.");
-        Atomic(()=>{ Set("restaurant-categories",Pack(categories)); Audit("Updated restaurant categories"); });
+        Atomic(()=>{ Set("restaurant-categories",Pack(categories)); Set("fields/menu-categories-customized","1"); Audit("Updated restaurant categories"); });
     }
 }

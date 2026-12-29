@@ -43,6 +43,7 @@ public partial class MainWindow
             }
             if (matches.Count == 0) choices.Children.Add(T(empty));
             results.IsVisible = true;
+            results.Offset=default;
         }
         input.PropertyChanged += (_, e) =>
         {
@@ -74,7 +75,15 @@ public partial class MainWindow
         var totals = T("", 16, true); var balance = T("", 17, true);
         Item? selected = null;
         Control Field(string title, Control input) => Down("Auto,Auto", T(title, 14, true), input);
-        var medicine = Row("*,*", Field("Batch number", batch), Field("Expiry  ·  DD-MM-YYYY", DateField(expiry)));
+        var sellingPrice=Box("Selling price per base unit");
+        var sellingLabel=T("Batch selling price",14,true);
+        var mrp=Box("Optional MRP");
+        var mrpLabel=T("Batch MRP",14,true);
+        var sellingField=Row("*,*",Down("Auto,Auto",sellingLabel,sellingPrice),Down("Auto,Auto",mrpLabel,mrp));
+        sellingField.IsVisible=false;
+        var batchLabel=T("Batch number (optional)",14,true);
+        var expiryLabel=T("Expiry DD-MM-YYYY (optional)",14,true);
+        var medicine = Row("*,*", Down("Auto,Auto",batchLabel,batch), Down("Auto,Auto",expiryLabel,DateField(expiry)));
         medicine.IsVisible = false;
         long Amount(TextBox box) => V(box) == "" ? 0 : Parse(V(box));
         PurchaseLine ReadLine()
@@ -86,6 +95,8 @@ public partial class MainWindow
                 Quantity = Parse(V(qty), 1000),
                 Factor = factors[unit.SelectedIndex],
                 Price = Parse(V(price)),
+                SellingRate = sellingField.IsVisible ? Parse(V(sellingPrice)) : null,
+                Mrp = sellingField.IsVisible ? Amount(mrp) : null,
                 Discount = Amount(discount),
                 Gst = Amount(gst),
                 Batch = V(batch),
@@ -116,14 +127,22 @@ public partial class MainWindow
         void Select(Item p)
         {
             selected = p; qty.Text = "1"; discount.Text = "0"; gst.Text = N(p.Tax);
-            medicine.IsVisible = TypeOf(p) == Business.Pharmacy;
+            bool pharmacy=TypeOf(p)==Business.Pharmacy;
+            sellingField.IsVisible=TypeOf(p)==Business.Restaurant;
+            sellingLabel.Text="Batch selling price ₹ per "+p.Unit;
+            sellingPrice.Text=N(p.Rate);
+            mrpLabel.Text="Batch MRP ₹ per "+p.Unit;
+            mrp.Text=p.Mrp==0?"":N(p.Mrp);
+            medicine.IsVisible = true;
+            batchLabel.Text=pharmacy?"Batch number":"Batch number (optional)";
+            expiryLabel.Text=pharmacy?"Expiry DD-MM-YYYY":"Expiry DD-MM-YYYY (optional)";
             batch.Text = p.Batch; expiry.Text = IndianDates.Display(p.Expiry);
             factors.Clear(); factors.Add(1);
             var labels = new List<string> { p.Unit == "" ? "Unit" : p.Unit };
             if (p.PackSize > 1)
             {
                 factors.Add(p.PackSize);
-                labels.Add((medicine.IsVisible ? "Strip" : "Pack") + " × " + p.PackSize);
+                labels.Add((pharmacy ? "Strip" : "Pack") + " × " + p.PackSize);
             }
             if (p.PacksPerBox > 1)
             {
@@ -142,9 +161,26 @@ public partial class MainWindow
             field.PropertyChanged += (_, e) => { if (e.Property == TextBox.TextProperty) Update(); };
         var supplierPicker = Lookup(supplier, db.Suppliers, s => s, s => invoice.Focus(), (s, q) => s == q,
             "No match. Add this supplier under Purchases → Suppliers.", () => { });
-        var picker = Lookup(product, db.PurchaseProducts, p => Describe(p) + "   ·   " + p.Sku, Select,
-            (p, q) => p.Code == q || p.Sku == q, "No match. Check the barcode or add the product in Inventory.",
-            () => { selected = null; medicine.IsVisible = false; unit.ItemsSource = null; price.Text = ""; Update(); });
+        var batchPicker=new ComboBox{HorizontalAlignment=HorizontalAlignment.Stretch};
+        var batchField=Field("Select batch",batchPicker);
+        batchField.IsVisible=false;
+        var batchOptions=new List<Item>();
+        batchPicker.SelectionChanged+=(_,_)=>{
+            int index=batchPicker.SelectedIndex;
+            if(index>=0 && index<batchOptions.Count)Select(batchOptions[index]);
+        };
+        void ChooseProduct(List<Item> lots)
+        {
+            batchPicker.ItemsSource=null;
+            batchOptions=lots;
+            batchPicker.ItemsSource=lots.Select(p=>Business.Join(p.Batch==""?"No batch number":"Batch "+p.Batch,
+                IndianDates.Display(p.Expiry),"Cost "+Money(p.Cost),"Rate "+Money(p.Rate),p.Sku)).ToArray();
+            batchPicker.SelectedIndex=0;
+            batchField.IsVisible=true;
+        }
+        var picker = Lookup(product, db.PurchaseProductGroups, lots => Business.Join(lots[0].Name,lots[0].Variant,lots[0].Unit), ChooseProduct,
+            (lots, q) => lots.Any(p=>p.Code==q || p.Sku==q), "No match. Check the barcode or select + New item.",
+            () => { selected = null; batchField.IsVisible=medicine.IsVisible = sellingField.IsVisible = false; unit.ItemsSource = null; price.Text = ""; Update(); });
         string Summary(PurchaseLine l)
         {
             string label = l.Factor == 1 ? l.Product.Unit : l.Factor == l.Product.PackSize ?
@@ -152,14 +188,16 @@ public partial class MainWindow
             var title = Business.Join(l.Product.Name, l.Product.Variant, l.Product.Color, l.Product.Serial, l.Batch, IndianDates.Display(l.Expiry));
             var conversion = l.Factor == 1 ? "" : " (" + N(l.Units, 1000) + " " + l.Product.Unit + ")";
             return title + "   ·   " + Money(l.Total) + "\n" + N(l.Quantity, 1000) + " " + label + conversion + " × " + Money(l.Price) +
-                "   ·   Discount " + Money(l.Discount) + "   ·   GST " + N(l.Gst) + "%";
+                "   ·   Discount " + Money(l.Discount) + "   ·   GST " + N(l.Gst) + "%" +
+                (l.SellingRate.HasValue ? "   ·   Selling price "+Money(l.SellingRate.Value)+" / "+l.Product.Unit : "")+
+                (l.Mrp is >0 ? "   ·   MRP "+Money(l.Mrp.Value)+" / "+l.Product.Unit : "");
         }
         void Render()
         {
             items.Children.Clear();
             if (lines.Count > 0)
             {
-                const string columns = "2*,85,95,95,95,Auto";
+                const string columns = "2*,85,95,95,95,94";
                 items.Children.Add(ReportRow(columns,new Control[] {
                     T("Product",14,true),ReportAmount("Qty"),ReportAmount("Rate"),ReportAmount("Discount"),ReportAmount("Amount"),T("")
                 },true));
@@ -180,14 +218,16 @@ public partial class MainWindow
         void Add()
         {
             var line = ReadLine();
-            if (medicine.IsVisible) Require(line.Batch != "" && string.CompareOrdinal(line.Expiry, Store.Today) >= 0,
+            if (TypeOf(line.Product)==Business.Pharmacy) Require(line.Batch != "" && string.CompareOrdinal(line.Expiry, Store.Today) >= 0,
                 "Enter a batch and an expiry date that has not passed.");
-            lines.Add(line); product.Text = ""; qty.Text = "1"; discount.Text = gst.Text = "0";
+            Require(line.Expiry=="" || string.CompareOrdinal(line.Expiry,Store.Today)>=0,"Expiry date has already passed.");
+            lines.Add(line); product.Text = ""; selected=null; qty.Text = "1"; discount.Text = gst.Text = "0";
             Render();
         }
         void Review()
         {
-            Require(V(product) == "", "Add the selected product or clear the search first.");
+            if(selected!=null)Add();
+            else Require(V(product) == "", "Choose a product from the search results or use + New item first.");
             Require(lines.Count > 0, "Select and add at least one product.");
             string party = V(supplier), number = V(invoice), day = number == "" ? "" : IndianDates.Store(V(date));
             Require(party != "" && db.Suppliers(party).Contains(party), "Choose a registered supplier from the list.");
@@ -203,12 +243,19 @@ public partial class MainWindow
                 db.Purchase(party, lines, number, day, cash); Go(3);
             });
         }
+        var newItem=B("＋ New item",()=>Product(null,created:p=>
+            {
+                product.Text=p.Name;ChooseProduct(new List<Item>{p});
+                if(picker is Grid lookup && lookup.Children[1] is ScrollViewer matches)matches.IsVisible=false;
+            },suggestedName:V(product)));
+        var searchHeader=(Grid)((Grid)picker).Children[0];
+        searchHeader.ColumnDefinitions=new ColumnDefinitions("*,Auto,Auto");
+        Grid.SetColumn(newItem,2);searchHeader.Children.Add(newItem);
         var body = Stack(Row("1.6*,*,*", Field("Supplier", supplierPicker), Field("Supplier invoice no.", invoice),
-            Field("Invoice date", DateField(date))),
-            Field("Product", picker), medicine,
+            Field("Invoice date", DateField(date))),Field("Product",picker),batchField,medicine,
             Row("0.8*,1.25*,1.25*,0.8*,1*", Field("Quantity", qty), Field("Purchase unit", unit),
                 Field("Price ₹ excl. GST", price), Field("GST %", gst), Field("Discount ₹", discount)),
-            Row("*,Auto", preview, B("＋ Add item", Add, true)), items);
+            sellingField,Row("*,Auto", preview, B("＋ Add item", Add, true)), items);
         Update();
         Page.Content = Down("*,Auto,Auto", new ScrollViewer { Content = body }, totals,
             Row("140,*,Auto,Auto", Field("Cash paid ₹", paid), balance, B("Cancel", () => Go(3)), B("Review purchase", Review, true)));

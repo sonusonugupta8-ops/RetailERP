@@ -15,6 +15,10 @@ public class Item
     public string LotGroup = "";
     public string? DosageForm;
     public bool Untracked;
+    // Older restaurant items retain their existing tracking behaviour.
+    public bool? PurchasedItem;
+    public bool SoldOut;
+    public bool PreparedFood => Kind=="Restaurant" && !(PurchasedItem ?? !Untracked);
     public long PacksPerBox = 1;
     public long PackSize = 1, BulkQty, BulkRate;
     public string Category = "", Brand = "", Manufacturer = "", Composition = "", Rack = "", Color = "", Warranty = "";
@@ -28,7 +32,8 @@ public class Line
     public long Qty, FreeQty, Discount, Tax;
     public long StockQty => checked(Qty + FreeQty);
     public long ContractRate;
-    public long Rate => ContractRate > 0 ? ContractRate : Product.BulkQty > 0 && Qty >= Product.BulkQty ? Product.BulkRate : Product.Rate;
+    public long ManualRate = -1;
+    public long Rate => ManualRate >= 0 ? ManualRate : ContractRate > 0 ? ContractRate : Product.BulkQty > 0 && Qty >= Product.BulkQty ? Product.BulkRate : Product.Rate;
     public long Gross => Basket.Round(Rate * (decimal)Qty / 1000);
     public long Total => Gross - Discount + (Product.Inclusive ? 0 : Tax);
     public long Cost => Product.Untracked ? 0 : Basket.Round(Product.Cost * (decimal)StockQty / 1000);
@@ -49,9 +54,13 @@ public class Basket
             email && BusinessEmail!="" ? "Email: "+BusinessEmail : ""
         }.Where(value=>value!=""));
     }
+    public string ReplacesInvoice = "", InvoiceVersion = "", EditingInvoiceNumber = "";
     public string ExchangeOf = "", Prescription = "", Prescriber = "";
     public bool Interstate;
     public string OrderMode = "", Table = "";
+    public List<string> MergedTables = new();
+    public IEnumerable<string> TableNames() => new[]{Table}.Concat(OrderMode=="Dine-in" ? MergedTables : new List<string>()).Where(t=>t!="").Distinct();
+    public string TableLabel() => Table=="" ? "" : (OrderMode=="Room"?"Room ":TableNames().Count()>1?"Tables ":"Table ")+string.Join(" + ",TableNames());
     public long Discount, Received, Upi, Credit;
     // -1 keeps the original fixed tender behaviour for older drafts and full payment.
     public long PaidNow = -1;
@@ -108,7 +117,7 @@ public class Basket
     public string Receipt(bool showAddress=true, bool showGstin=true, bool showPhone=true, bool showEmail=true)
     {
         Calculate();
-        return (ShopName == "" ? Shop : ShopName + (ContactText(showAddress,showGstin,showPhone,showEmail) == "" ? "" : "\n" + ContactText(showAddress,showGstin,showPhone,showEmail))) + (OrderMode == "" ? "" : "\n" + OrderMode + (Table == "" ? "" : " • Table " + Table)) + "\n" + (Number == "" ? "DRAFT • NOT POSTED" : Number + "\nDate: " + Date) + "\n" + (Customer == "" ? "Walk-in customer" : Customer) + "\n\n" +
+        return (ShopName == "" ? Shop : ShopName + (ContactText(showAddress,showGstin,showPhone,showEmail) == "" ? "" : "\n" + ContactText(showAddress,showGstin,showPhone,showEmail))) + (OrderMode == "" ? "" : "\n" + OrderMode + (Table == "" ? "" : " • " + TableLabel())) + "\n" + (Number == "" ? "DRAFT • NOT POSTED" : Number + "\nDate: " + Date) + "\n" + (Customer == "" ? "Walk-in customer" : Customer) + "\n\n" +
         string.Join("\n", Lines.Select(l => $"{l.Product} {l.Product.Extra()} {(Business.For(l.Product.Kind) == Business.Pharmacy ? "" : IndianDates.Display(l.Product.Expiry))}\nHSN {l.Product.Hsn}   GST {l.Product.Tax / 100m:0.##}% {Money(l.Tax)} {(l.Product.Inclusive ? "included" : "added")}\n{l.Qty / 1000m:0.###} {l.Product.Unit} + {l.FreeQty / 1000m:0.###} free × {Money(l.Rate)}    {Money(l.Gross)}")) +
         "\n\nSubtotal   " + Money(Gross) + "\nDiscount   " + Money(Discount) + "\n" + (Interstate ? "IGST " + Money(Tax) : "CGST " + Money(Tax / 2) + "   SGST " + Money(Tax - Tax / 2)) +
         "\n" + TaxSummary + "   " + Money(AddedTax == 0 ? Tax : AddedTax) + "\nTotal   " + Money(Total) + "\n" + Method + "   " + Money(Total - Upi - Credit) + (Upi > 0 ? "   UPI " + Money(Upi) : "") + (Credit > 0 ? "   Due " + Money(Credit) : "") + (Received > 0 ? "\nTendered   " + Money(Received) : "") + "\nChange   " + Money(Change);

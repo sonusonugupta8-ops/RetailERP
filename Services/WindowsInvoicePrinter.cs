@@ -25,29 +25,11 @@ public static class WindowsInvoicePrinter
         document.DefaultPageSettings.Margins = new Margins(20,20,20,20);
         if (paper == CompactInvoice.Paper)
             document.DefaultPageSettings.PaperSize = new PaperSize("8.2 x 6 inch",820,600);
-        var lines = new List<string>();
-        if (paper == CompactInvoice.Paper)
-        {
-            bill.Calculate();
-            lines.Add(bill.ShopName == "" ? bill.Shop : bill.ShopName);
-            lines.Add(bill.ShopDetails);
-            lines.Add((bill.Number == "" ? "DRAFT" : bill.Number) + "    " + bill.Date);
-            lines.Add("Customer: " + bill.Customer);
-            lines.Add("Name | Packaging | Batch | Expiry | Qty | Free | Rate | Amount | Disc.");
-            foreach (var l in bill.Lines)
-                lines.Add(l.Product.Name + " | " + l.Product.PackSize + " x " + l.Product.Unit +
-                    " | " + l.Product.Batch + " | " + IndianDates.Display(l.Product.Expiry) +
-                    " | " + l.Qty/1000m + " | " + l.FreeQty/1000m + " | " +
-                    Basket.Money(l.Rate) + " | " + Basket.Money(l.Gross) + " | " + Basket.Money(l.Discount));
-            lines.Add("Subtotal " + Basket.Money(bill.Gross));
-            lines.Add("Discount " + Basket.Money(bill.Discount));
-            lines.Add(bill.Interstate ? "IGST " + Basket.Money(bill.Tax) :
-                "CGST " + Basket.Money(bill.Tax/2) + "    SGST " + Basket.Money(bill.Tax-bill.Tax/2));
-            lines.Add(bill.TaxSummary);
-            lines.Add("TOTAL " + Basket.Money(bill.Total));
-        }
-        else lines.AddRange(receipt.Split('\n'));
-        var images = paper == CompactInvoice.Paper || paper == "Custom bill" ? CompactInvoice.Preview(bill,footer,design,logo) : ReceiptPreview.Pages(receipt,paper,logo);
+        bool thermal=paper=="58mm" || paper=="80mm" || design?.AutoHeight==true;
+        var resolution=document.DefaultPageSettings.PrinterResolution;
+        int dpi=resolution.X>0 ? resolution.X : printer.IndexOf("3150",StringComparison.OrdinalIgnoreCase)>=0 ? 180 : 203;
+        if(dpi<100 || dpi>1200)dpi=203;
+        var images = paper == CompactInvoice.Paper || paper == "Custom bill" ? CompactInvoice.Preview(bill,footer,design,logo,dpi,thermal) : ReceiptPreview.Pages(receipt,paper,logo,dpi,thermal);
         var pageSize = ReceiptPreview.Size(paper);
         if (design != null) pageSize = (design.Width*72,design.Height*72);
         if (paper != CompactInvoice.Paper) document.DefaultPageSettings.PaperSize = new PaperSize("RetailERP", (int)Math.Round(pageSize.Width*100/72), (int)Math.Round(pageSize.Height*100/72));
@@ -57,37 +39,22 @@ public static class WindowsInvoicePrinter
         {
             if(!autoHeight)return;
             using var pageImage=SkiaSharp.SKBitmap.Decode(images[index]);
-            e.PageSettings.PaperSize=new PaperSize("RetailERP roll",(int)Math.Round(pageImage.Width*100/144f),(int)Math.Ceiling(pageImage.Height*100/144f));
+            e.PageSettings.PaperSize=new PaperSize("RetailERP roll",(int)Math.Round(pageImage.Width*100f/dpi),(int)Math.Ceiling(pageImage.Height*100f/dpi));
         };
-        using var font = new Font("Segoe UI",9);
-        using var title = new Font("Segoe UI",14,FontStyle.Bold);
+
+
         document.PrintPage += (_, e) =>
         {
             var graphics = e.Graphics ?? throw new InvalidOperationException("Printer graphics unavailable.");
-            if (images != null)
-            {
-                using var stream = new System.IO.MemoryStream(images[index]);
-                using var image = System.Drawing.Image.FromStream(stream);
-                graphics.TranslateTransform(-e.PageSettings.HardMarginX, -e.PageSettings.HardMarginY);
-                if(autoHeight)pageSize=(image.Width/2f,image.Height/2f);
-                graphics.DrawImage(image, new RectangleF(0,0,paper == CompactInvoice.Paper && design == null ? 820 : pageSize.Width*100/72,paper == CompactInvoice.Paper && design == null ? 600 : pageSize.Height*100/72));
-                e.HasMorePages = ++index < images.Count;
-                return;
-            }
-            float y = 0;
-            float width = e.MarginBounds.Width;
-            graphics.TranslateTransform(e.MarginBounds.Left - e.PageSettings.HardMarginX,
-                e.MarginBounds.Top - e.PageSettings.HardMarginY);
-            while (index < lines.Count)
-            {
-                var currentFont = index == 0 ? title : font;
-                var size = graphics.MeasureString(lines[index] + " ",currentFont,(int)Math.Max(1,width));
-                if (y + size.Height > e.MarginBounds.Height && y > 0) break;
-                graphics.DrawString(lines[index],currentFont,Brushes.Black,new RectangleF(0,y,width,size.Height+2));
-                y += size.Height + 2;
-                index++;
-            }
-            e.HasMorePages = index < lines.Count;
+            using var stream = new System.IO.MemoryStream(images[index]);
+            using var image = System.Drawing.Image.FromStream(stream);
+            graphics.InterpolationMode=System.Drawing.Drawing2D.InterpolationMode.NearestNeighbor;
+            graphics.PixelOffsetMode=System.Drawing.Drawing2D.PixelOffsetMode.Half;
+            graphics.TranslateTransform(-e.PageSettings.HardMarginX,-e.PageSettings.HardMarginY);
+            float width=image.Width*100f/dpi;
+            float height=image.Height*100f/dpi;
+            graphics.DrawImage(image,new RectangleF(0,0,width,height),new RectangleF(0,0,image.Width,image.Height),GraphicsUnit.Pixel);
+            e.HasMorePages=++index<images.Count;
         };
         document.PrintController = new StandardPrintController();
         document.Print();

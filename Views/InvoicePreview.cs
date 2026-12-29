@@ -18,16 +18,39 @@ public partial class MainWindow
         if (snapshot.Number == "") { db.FillBusinessSnapshot(snapshot); }
         var paper = db.Get("paper");
         var pages = paper == CompactInvoice.Paper || paper == "Custom bill" ? CompactInvoice.Preview(snapshot,db.Get("footer"),paper == "Custom bill" ? db.InvoiceDesign() : null,db.Get("logo")) : ReceiptPreview.Pages(receipt,paper,db.Get("logo"));
-        var content = Stack(T("Print preview   •   " + (paper == "" ? "A4" : paper) + "   •   " + pages.Count + (pages.Count == 1 ? " page" : " pages"), 15, true));
-        foreach (var page in pages)
+        int page=0;
+        var image=new Image { Stretch=Stretch.Uniform, HorizontalAlignment=Avalonia.Layout.HorizontalAlignment.Center };
+        var count=T("",14,true);
+        var previous=new Button {Content="Previous page"};
+        var next=new Button {Content="Next page"};
+        var sheet=new Border {
+            Background=Brushes.White,BorderBrush=Brush.Parse("#8098A9BE"),BorderThickness=new Avalonia.Thickness(1),
+            Child=image,HorizontalAlignment=Avalonia.Layout.HorizontalAlignment.Center
+        };
+        var content=Down("Auto,*",Row("Auto,*,Auto",previous,count,next),sheet);
+        void Fit()
         {
-            using var stream = new MemoryStream(page);
-            var bitmap = new Bitmap(stream);
-            content.Children.Add(new Border {
-                Background = Brushes.White, BorderBrush = Brush.Parse("#8098A9BE"), BorderThickness = new Avalonia.Thickness(1),
-                Child = new Image { Source = bitmap, MaxWidth = paper == CompactInvoice.Paper || paper == "Custom bill" ? 1000 : paper == "58mm" ? 164 : paper == "80mm" ? 227 : 595, Stretch = Stretch.Uniform }
-            });
+            DialogPanel.Width=Math.Min(1060,Bounds.Width-40);
+            image.MaxHeight=Math.Max(90,Bounds.Height-340);
+            image.MaxWidth=Math.Max(180,Math.Min(1000,Bounds.Width-100));
         }
+        void LoadPage()
+        {
+            (image.Source as IDisposable)?.Dispose();
+            using var stream=new MemoryStream(pages[page]);
+            image.Source=new Bitmap(stream);
+            count.Text="Preview • "+(page+1)+" / "+pages.Count;
+            previous.IsVisible=next.IsVisible=pages.Count>1;
+            previous.IsEnabled=page>0;
+            next.IsEnabled=page<pages.Count-1;
+            Fit();
+        }
+        previous.Click+=(_,_)=>Guard(()=>{if(page>0){page--;LoadPage();}});
+        next.Click+=(_,_)=>Guard(()=>{if(page<pages.Count-1){page++;LoadPage();}});
+        EventHandler<SizeChangedEventArgs> resize=(_,_)=>Fit();
+        content.AttachedToVisualTree+=(_,_)=>{SizeChanged+=resize;if(image.Source==null)LoadPage();};
+        content.DetachedFromVisualTree+=(_,_)=>{SizeChanged-=resize;(image.Source as IDisposable)?.Dispose();image.Source=null;};
+        LoadPage();
         return content;
     }
 }

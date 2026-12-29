@@ -128,9 +128,10 @@ public sealed partial class Store : IDisposable
     }
     public List<Item> Search(string s = "", int page = 0, bool inventory = false, int filter = 0)
     {
+        db.CreateFunction<string,long>("prepared_food",xml=>Read<Item>(xml).PreparedFood?1:0);
         var exact = Rows("select data,stock from items where (code=@0 or sku=@0) and active=1", s);
-        if (!inventory && exact.Count > 0) return exact.Select(Load).ToList();
-        if (!inventory) return Rows(@"select data,stock from items where active=1 and (stock>0 or instr(data,'<Untracked>true</Untracked>')>0) and (expiry='' or expiry>=@1)
+        if (!inventory && exact.Count > 0) return exact.Select(Load).Where(p=>!p.PreparedFood || !p.SoldOut).ToList();
+        if (!inventory) return Rows(@"select data,stock from items where active=1 and instr(data,'<SoldOut>true</SoldOut>')=0 and (stock>0 or instr(data,'<Untracked>true</Untracked>')>0) and (expiry='' or expiry>=@1 or prepared_food(data)=1)
         and (name like @0 or sku like @0 or code like @0)
         order by case when expiry='' then '9999' else expiry end,name limit 30", s + "%", Today).Select(Load).ToList();
         return Rows(@"select data,stock from items where (@1=0 or (@1=1 and active=1 and stock<=minimum) or (@1=2 and expiry<>'' and expiry<=date('now','localtime','+60 days')) or (@1=3 and active=0) or (@1=4 and active=1)) and (name like @0 or sku like @0 or code like @0)
@@ -152,6 +153,7 @@ public sealed partial class Store : IDisposable
     }
     public void Save(Item p, bool edit = false)
     {
+        Require(!p.PreparedFood || p.Untracked,"Prepared food uses Available / Sold out, not stock quantities.");
         if(!edit)ValidateNew(p);
         Require(p.BulkQty >= 0 && p.BulkRate >= 0 && (p.BulkQty == 0 || p.BulkRate > 0) && p.PacksPerBox > 0 && p.PackSize > 0 && Manager && p.Name != "" && p.Sku != "" && p.Rate >= 0 && p.Cost >= 0 && p.Tax >= 0 && p.Tax <= 10000 && p.Stock >= 0 && p.Minimum >= 0, "Check permission, product and amounts.");
         if (p.Expiry != "") DateTime.ParseExact(p.Expiry, "yyyy-MM-dd", CultureInfo.InvariantCulture);
@@ -164,6 +166,7 @@ public sealed partial class Store : IDisposable
             if (edit)
             {
                 var old = Find(p.Sku); if (old.Rate != p.Rate) Audit("Rate " + p.Sku + " " + old.Rate + " to " + p.Rate);
+                Require(!p.PreparedFood || old.PreparedFood || old.Stock==0,"This purchased item still has stock. Keep it as a purchased item until its stock is cleared.");
                 Require(old.Kind==p.Kind||old.Kind==""&&Business.For(p.Kind)==Legacy,"Product type is fixed.");
                 Require(old.Serial == p.Serial && old.Batch == p.Batch && old.Unit == p.Unit, "Create another SKU for a different serial, batch or base unit.");
                 if (old.Stock > 0) Require(old.Cost == p.Cost, "Cost is fixed while stock remains. Use another lot.");
@@ -183,11 +186,11 @@ public sealed partial class Store : IDisposable
     public void Draft(Basket b, string state = "Active")
     {
         Require(User != "", "Login required.");
-        if (b.OrderMode == "Dine-in" && b.Table != "")
+        if ((b.OrderMode == "Dine-in" || b.OrderMode == "Room") && b.Table != "")
             foreach (var row in Rows("select data from drafts where id<>@0 and state in (\u0027Active\u0027,\u0027Held\u0027)", b.Id))
             {
                 var other = Read<Basket>(row[0]);
-                Require(other.OrderMode != "Dine-in" || other.Table != b.Table, "Table is occupied. Open its existing order.");
+                Require(other.OrderMode != b.OrderMode || !other.TableNames().Intersect(b.TableNames()).Any(), "Table or room is occupied. Open its existing order.");
             }
         if (One("select id from sales where id=@0", b.Id) == "") Exec("insert into drafts values(@0,@1,@2) on conflict(id) do update set state=excluded.state,data=excluded.data", b.Id, state, Pack(b));
     }
@@ -196,7 +199,8 @@ public sealed partial class Store : IDisposable
         var xml = id == "" ? One("select data from drafts where state='Active' order by rowid desc limit 1") : One("select data from drafts where id=@0", id);
         return xml == "" ? null : Read<Basket>(xml);
     }
-    public Basket Post(Basket input)
+    public Basket Post(Basket input) => input.ReplacesInvoice == "" ? PostCore(input) : UpdateInvoice(input);
+    Basket PostCore(Basket input, Basket? original = null, string originalDay = "")
     {
         Require(User != "", "Login required.");
         Require(input.Customer == "" || One("select kind from parties where name=@0", input.Customer) == "Customer", "Unknown customer.");
@@ -204,8 +208,9 @@ public sealed partial class Store : IDisposable
         Atomic(() =>
         {
             var prior = One("select data from sales where id=@0", b.Id);
-            if (prior != "") { b = Read<Basket>(prior); return; }
-            Require(Profile != Business.Restaurant || b.OrderMode == "Takeaway" || b.OrderMode == "Dine-in" && b.Table != "", "Select dine-in and a table, or takeaway.");
+            if (original == null && prior != "") { b = Read<Basket>(prior); return; }
+            Require(b.Lines.All(l=>l.ManualRate>=-1 && (l.ManualRate<0 || Manager)), "Manager access required to change rates.");
+            Require(Profile != Business.Restaurant || b.OrderMode == "Takeaway" || (b.OrderMode == "Dine-in" || b.OrderMode == "Room") && b.Table != "", "Select dine-in and a table, takeaway, or a room.");
             Require(b.Lines.Count > 0 && (Manager || b.Discount == 0), "Empty sale or discount requires manager.");
             Price(b, true);
             Require(b.Method == "Cash" || b.Method == "UPI" || b.Method == "Card", "Select payment.");
@@ -213,25 +218,44 @@ public sealed partial class Store : IDisposable
             if (b.ExchangeOf != "") Require(One("select sale from refunds where sale=@0", b.ExchangeOf) != "", "Exchange requires a posted return.");
             Require(b.PaidNow<0 || b.PaidNow<=b.Total && b.PaidNow>=b.Upi,"Bill changed. Review the payment amounts.");
             CheckCredit(b);
-            var month = int.TryParse(Get("month"), out var m) ? m : 4;
-            var year = DateTime.Today.Year - (DateTime.Today.Month < month ? 1 : 0);
-            var key = "sequence" + year; long.TryParse(Get(key), out var seq); Set(key, (++seq).ToString());
-            FillBusinessSnapshot(b);
-            b.Number = Get("prefix") + "/" + year + "/" + seq.ToString("D5"); b.Shop = Get("shop") + " " + Get("details") + " " + Get("place"); b.Date = DateTime.Today.ToString("dd-MM-yyyy"); b.Operator = User;
-            Exec("insert into sales values(@0,@1,@2,@3,@4,@5,@6)", b.Id, b.Number, Today, b.Customer, b.Total, b.Tax, Pack(b));
+            string day=original==null?Today:originalDay;
+            if(original==null)
+            {
+                var month = int.TryParse(Get("month"), out var m) ? m : 4;
+                var year = DateTime.Today.Year - (DateTime.Today.Month < month ? 1 : 0);
+                var key = "sequence" + year; long.TryParse(Get(key), out var seq); Set(key, (++seq).ToString());
+                FillBusinessSnapshot(b);
+                b.Number=Get("prefix")+"/"+year+"/"+seq.ToString("D5");
+                b.Shop=Get("shop")+" "+Get("details")+" "+Get("place");
+                b.Date=DateTime.Today.ToString("dd-MM-yyyy");
+            }
+            else
+            {
+                b.Id=original.Id;b.Number=original.Number;b.Date=original.Date;
+                b.Shop=original.Shop;b.ShopName=original.ShopName;b.ShopDetails=original.ShopDetails;
+                b.HasBusinessContact=original.HasBusinessContact;b.BusinessAddress=original.BusinessAddress;
+                b.BusinessGstin=original.BusinessGstin;b.BusinessPhone=original.BusinessPhone;
+                b.BusinessEmail=original.BusinessEmail;b.BusinessPlace=original.BusinessPlace;
+                b.ReplacesInvoice=b.InvoiceVersion=b.EditingInvoiceNumber="";
+            }
+            b.Operator=User;
+            Exec(@"insert into sales values(@0,@1,@2,@3,@4,@5,@6)
+                on conflict(id) do update set party=excluded.party,total=excluded.total,tax=excluded.tax,data=excluded.data",
+                b.Id,b.Number,day,b.Customer,b.Total,b.Tax,Pack(b));
             foreach (var l in b.Lines)
             {
                 var p = Find(l.Product.Sku);
-                Require(!p.Inactive && (p.Untracked || p.Stock >= l.StockQty) && (p.Expiry == "" || string.CompareOrdinal(p.Expiry, Today) >= 0) && (p.Serial == "" || l.StockQty == 1000), "Unavailable or expired: " + p.Name);
+                Require(!(p.PreparedFood && p.SoldOut),"Sold out: "+p.Name+". Remove it from the bill or mark it available.");
+                Require(!p.Inactive && (p.Untracked || p.Stock >= l.StockQty) && (p.PreparedFood || p.Expiry == "" || string.CompareOrdinal(p.Expiry, Today) >= 0) && (p.Serial == "" || l.StockQty == 1000), "Unavailable or expired: " + p.Name);
                 p.Stock = l.Product.Stock; Require(Pack(p) == Pack(l.Product), "Catalog changed. Re-add " + p.Name);
                 if (!p.Untracked) Exec("update items set stock=stock-@1 where sku=@0", p.Sku, l.StockQty);
                 Exec("insert into lines values(@0,@1,@2,@3,@4,@5)", b.Id, p.Sku, l.StockQty, l.Total, l.Cost, l.Tax); if (!p.Untracked) Move(p.Sku, -l.StockQty, b.Number);
-                Journal(b.Number, b.Customer, "Cost", "Stock", l.Cost);
+                Journal(b.Number, b.Customer, "Cost", "Stock", l.Cost, day);
             }
-            Journal(b.Number, b.Customer, b.Method, "Sales", b.Total - b.Upi - b.Credit);
-            Journal(b.Number, b.Customer, "UPI", "Sales", b.Upi);
-            Journal(b.Number, b.Customer, "Receivable", "Sales", b.Credit);
-            Journal(b.Number, b.Customer, "Sales", "GST", b.Tax);
+            Journal(b.Number, b.Customer, b.Method, "Sales", b.Total - b.Upi - b.Credit, day);
+            Journal(b.Number, b.Customer, "UPI", "Sales", b.Upi, day);
+            Journal(b.Number, b.Customer, "Receivable", "Sales", b.Credit, day);
+            Journal(b.Number, b.Customer, "Sales", "GST", b.Tax, day);
             Exec("delete from drafts where id=@0", b.Id); Audit("Sale " + b.Number);
         }); return b;
     }

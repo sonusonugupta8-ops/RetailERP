@@ -17,6 +17,7 @@ if (args.Contains("--large-import") || args.Contains("--medicines"))
 }
 if (args.Contains("--restaurant")) { try { RestaurantTests.Run(dir); } finally { Directory.Delete(dir,true); } return; }
 if (args.Contains("--invoice-preview")) { try { FreeInvoiceTests.Run(dir); } finally { Directory.Delete(dir,true); } return; }
+if(args.Contains("--invoice-changes")){try{InvoiceChangeTests.Run(dir);}finally{Directory.Delete(dir,true);}return;}
 var path = Path.Combine(dir, "test.db");
 void Check(bool ok) => Require(ok, "Assertion failed");
 void Reject(Action a) { try { a(); } catch (InvalidOperationException) { return; } throw new Exception("Accepted invalid operation"); }

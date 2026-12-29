@@ -53,6 +53,7 @@ public partial class MainWindow
         foreach(var c in form.GetLogicalDescendants().OfType<TemplatedControl>())
         {
             if(c is not (TextBox or ComboBox or Button or CheckBox))continue;
+            if(c.Classes.Contains("field-help"))continue;
             c.MinHeight = compact ? 28 : 36;
             if (c is TextBox or ComboBox or Button) c.Height = compact ? 29 : double.NaN;
             c.FontSize = compact ? 13 : 15;

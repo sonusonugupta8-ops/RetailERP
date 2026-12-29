@@ -9,6 +9,8 @@ namespace RetailERP.Services;
 public sealed class PurchaseLine
 {
     public Item Product = new();
+    public long? SellingRate;
+    public long? Mrp;
     public string Batch = "", Expiry = "";
     // Quantity uses thousandths of the selected unit. Price and discount use paise.
     public long Quantity, Factor = 1, Price, Discount, Gst;
@@ -20,18 +22,59 @@ public sealed class PurchaseLine
 
     public void Validate()
     {
+        Require(!SellingRate.HasValue || SellingRate.Value>=0,"Selling price cannot be negative.");
+        Require(!Mrp.HasValue || Mrp.Value>=0,"MRP cannot be negative.");
         Require(Quantity > 0 && Factor > 0 && (Factor == 1 || Quantity % 1000 == 0), "Enter a positive quantity. Packs and boxes must be whole.");
         Require(Price >= 0 && Discount >= 0 && Discount <= Gross, "Check the purchase price and line discount.");
         Require(Gst >= 0 && Gst <= 10000, "Enter GST between 0 and 100%.");
         Require(Factor == 1 || Factor == Product.PackSize || Factor == checked(Product.PackSize * Product.PacksPerBox), "Choose a valid purchase unit.");
+        Require(Expiry=="" || IndianDates.Store(IndianDates.Display(Expiry))==Expiry && string.CompareOrdinal(Expiry,Store.Today)>=0,"Enter a valid expiry date that has not passed, or leave it blank.");
     }
 }
 
 public sealed partial class Store
 {
-    public List<Item> PurchaseProducts(string query) => Rows(@"select data,stock from items
-        where active=1 and (sku=@0 or code=@0 or instr(lower(name),lower(@0))>0 or sku like @0||'%')
+    public List<List<Item>> InventoryGroups(string search,int page,int filter)
+    {
+        var rows=Rows(@"with lots as (
+            select i.*,coalesce(s.v,i.sku) as family from items i
+            left join settings s on s.k='fields/purchase-origin/'||i.sku
+        ), visible as (
+            select * from lots where @1=0 or (@1=1 and active=1 and stock<=minimum)
+                or (@1=2 and expiry<>'' and expiry<=date('now','localtime','+60 days'))
+                or (@1=3 and active=0) or (@1=4 and active=1)
+        ), page as (
+            select family,min(name) as title from visible
+            where name like @0 or sku like @0 or code like @0
+            group by family order by title,family limit 31 offset @2
+        ) select v.data,v.stock,v.family from visible v join page p on p.family=v.family
+          order by p.title,p.family,v.expiry='',v.expiry,v.sku",search+"%",filter,page*30);
+        return rows.GroupBy(row=>row[2]).Select(group=>group.Select(Load).ToList()).ToList();
+    }
+
+    public List<Item> PurchaseProducts(string query)
+    {
+        db.CreateFunction<string,long>("purchase_item",xml=>Read<Item>(xml).PreparedFood?0:1);
+        return Rows(@"select data,stock from items
+        where active=1 and purchase_item(data)=1 and (sku=@0 or code=@0 or instr(lower(name),lower(@0))>0 or sku like @0||'%')
         order by case when code=@0 or sku=@0 then 0 else 1 end,name,sku limit 30", query).Select(Load).ToList();
+    }
+
+    public List<List<Item>> PurchaseProductGroups(string query)
+    {
+        db.CreateFunction<string,long>("purchase_item",xml=>Read<Item>(xml).PreparedFood?0:1);
+        return Rows(@"with lots as (
+            select i.*,coalesce(s.v,i.sku) as family from items i
+            left join settings s on s.k='fields/purchase-origin/'||i.sku
+            where active=1 and purchase_item(data)=1
+        ), matches as (
+            select family,min(name) as title,min(case when sku=@0 or code=@0 then 0 else 1 end) as priority
+            from lots where sku like @0||'%' or code=@0 or instr(lower(name),lower(@0))>0
+            group by family order by priority,title,family limit 30
+        ) select l.data,l.stock,l.family from matches m join lots l on m.family=l.family
+          order by m.priority,m.title,m.family,case when l.sku=@0 or l.code=@0 then 0 when l.sku=l.family then 1 else 2 end,l.sku",
+            query).GroupBy(row=>row[2]).Select(group=>group.Select(Load).ToList()).ToList();
+    }
 
     public List<string> Suppliers(string query) => Rows(@"select name from parties where kind='Supplier'
         and (instr(lower(name),lower(@0))>0 or instr(phone,@0)>0)
@@ -51,9 +94,10 @@ public sealed partial class Store
     private Item PurchaseLot(PurchaseLine line)
     {
         var p = Find(line.Product.Sku);
+        Require(!p.PreparedFood,"Prepared food is made in-house and cannot be purchased from a supplier.");
         Require(!p.Inactive && p.Unit == line.Product.Unit && p.PackSize == line.Product.PackSize &&
             p.PacksPerBox == line.Product.PacksPerBox, "Product changed. Select it again.");
-        if (Business.For(p.Kind, Legacy) != Business.Pharmacy) return p;
+        if (Business.For(p.Kind, Legacy) != Business.Pharmacy) return OptionalPurchaseLot(p,line);
         Require(line.Batch.Trim() != "" && line.Expiry != "" && IndianDates.Store(IndianDates.Display(line.Expiry)) == line.Expiry &&
             string.CompareOrdinal(line.Expiry, Today) >= 0, "Enter a medicine batch and a valid, unexpired date.");
         if (p.Batch == line.Batch)
@@ -75,6 +119,44 @@ public sealed partial class Store
         p.Cost = Round(line.Net * 1000m / line.Units);
         Save(p);
         return p;
+    }
+
+    Item OptionalPurchaseLot(Item product,PurchaseLine line)
+    {
+        string batch=line.Batch.Trim(),expiry=line.Expiry;
+        long cost=Round(line.Net*1000m/line.Units);
+        long sellingRate=line.SellingRate ?? product.Rate;
+        long mrp=line.Mrp ?? product.Mrp;
+        if(product.Batch==batch && product.Expiry==expiry)
+        {
+            if((product.Cost==cost && product.Rate==sellingRate && product.Mrp==mrp) || Business.For(product.Kind,Legacy)!=Business.Restaurant)return product;
+            if(product.Stock==0 && One("select id from orders where sku=@0 limit 1",product.Sku)=="" &&
+                One("select sku from lines where sku=@0 limit 1",product.Sku)=="")
+            {
+                product.Cost=cost;
+                product.Rate=sellingRate;
+                product.Mrp=mrp;
+                Save(product,true);
+                return product;
+            }
+        }
+        Require(product.Serial=="","Batch changes require a separate serialised item.");
+        string Origin(string sku)=>Get("fields/purchase-origin/"+sku);
+        string root=Origin(product.Sku);if(root=="")root=product.Sku;
+        foreach(var row in Rows("select data,stock from items where name=@0",product.Name))
+        {
+            var candidate=Load(row);
+            if((candidate.Sku==root || Origin(candidate.Sku)==root) && !candidate.Inactive &&
+                candidate.Batch==batch && candidate.Expiry==expiry && candidate.Kind==product.Kind &&
+                candidate.Unit==product.Unit && candidate.PackSize==product.PackSize && candidate.PacksPerBox==product.PacksPerBox &&
+                candidate.Cost==cost && candidate.Rate==sellingRate && candidate.Mrp==mrp && candidate.Untracked==product.Untracked)return candidate;
+        }
+        var lot=Read<Item>(Pack(product));
+        lot.Sku=NewSku();lot.Code="";lot.Stock=0;lot.Batch=batch;lot.Expiry=expiry;lot.Cost=cost;
+        lot.Rate=sellingRate;
+        lot.Mrp=mrp;
+        Save(lot);Set("fields/purchase-origin/"+lot.Sku,root);
+        return lot;
     }
 
     public void Purchase(string supplier, IReadOnlyList<PurchaseLine> lines, string invoice, string date, long paid)

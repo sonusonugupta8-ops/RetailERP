@@ -99,6 +99,9 @@ static class FreeInvoiceTests
         Check(CompactInvoice.Preview(copy,"",hidden,logo).Count>0,"Logo-only header failed");
         hidden.ShowLogo=false;
         Check(CompactInvoice.Preview(copy,"",hidden,logo).Count>0,"Hidden header failed");
+        var thermalRaster=CompactInvoice.Preview(copy,"",design,logo,180,true);
+        using(var raster=SkiaSharp.SKBitmap.Decode(thermalRaster[0]))
+            Check(Math.Abs(raster.Width-567)<=1 && raster.Pixels.All(pixel=>pixel==SkiaSharp.SKColors.Black || pixel==SkiaSharp.SKColors.White),"Thermal raster not native-resolution black and white");
         var shortThermal=ReceiptPreview.Pages("Business\nOne item","80mm");
         var longThermal=ReceiptPreview.Pages("Business\n"+string.Join("\n",Enumerable.Repeat("Item",60)),"80mm");
         using(var shortImage=SkiaSharp.SKBitmap.Decode(shortThermal[0]))

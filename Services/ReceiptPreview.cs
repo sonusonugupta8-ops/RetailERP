@@ -13,26 +13,26 @@ public static class ReceiptPreview
         _ => (595.28f, 841.89f)
     };
 
-    public static List<byte[]> Pages(string receipt, string paper, string logo = "")
+    public static List<byte[]> Pages(string receipt, string paper, string logo = "", int dpi = 144, bool monochrome = false)
     {
+        float pixelsPerPoint=dpi/72f;
         var size = Size(paper);
         bool roll=paper=="58mm" || paper=="80mm";
         if(roll)size.Height=7200;
         float y=18;
         using var logoImage = logo == "" ? null : SKBitmap.Decode(Convert.FromBase64String(logo));
-        using var surface = SKSurface.Create(new SKImageInfo((int)Math.Ceiling(size.Width*2),(int)Math.Ceiling(size.Height*2)))!;
+        using var surface = SKSurface.Create(new SKImageInfo((int)Math.Ceiling(size.Width*pixelsPerPoint),(int)Math.Ceiling(size.Height*pixelsPerPoint)))!;
         using var heading = SKTypeface.FromFamilyName("Segoe UI", SKFontStyle.Bold);
         using var body = SKTypeface.FromFamilyName("Segoe UI");
         using var paint = new SKPaint { Typeface=body, TextSize=10, Color=SKColors.Black, IsAntialias=true };
         var pages = new List<byte[]>();
         var canvas = surface.Canvas;
-        void Begin() { canvas.Clear(SKColors.White); canvas.Save(); canvas.Scale(2); }
+        void Begin() { canvas.Clear(SKColors.White); canvas.Save(); canvas.Scale(pixelsPerPoint); }
         void End()
         {
             canvas.Restore();
-            using var image=roll ? surface.Snapshot(new SKRectI(0,0,(int)Math.Ceiling(size.Width*2),(int)Math.Min(size.Height*2,Math.Ceiling((y+18)*2)))) : surface.Snapshot();
-            using var data=image.Encode(SKEncodedImageFormat.Png,100);
-            pages.Add(data.ToArray());
+            using var image=roll ? surface.Snapshot(new SKRectI(0,0,(int)Math.Ceiling(size.Width*pixelsPerPoint),(int)Math.Min(size.Height*pixelsPerPoint,Math.Ceiling((y+18)*pixelsPerPoint)))) : surface.Snapshot();
+            pages.Add(PrintRaster.Encode(image,monochrome));
         }
         Begin();
         bool first = true;

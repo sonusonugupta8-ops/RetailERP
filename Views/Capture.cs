@@ -16,6 +16,7 @@ public partial class MainWindow
 {
     async void Capture()
     {
+        if(Environment.GetCommandLineArgs().Contains("--capture-restaurant-menu")){CaptureRestaurantMenu();return;}
         try
         {
             var dir = Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString());
@@ -23,6 +24,53 @@ public partial class MainWindow
             db.Create("Urban Wear", "DEMO", "Clothing", "", "Demo", "demo-only"); db.Login("Demo", "demo-only"); db.Demo(); EnterShop();
             WindowState = Avalonia.Controls.WindowState.Normal;
             Width = 1100; Height = 740;
+            if(Environment.GetCommandLineArgs().Contains("--capture-report-filters"))
+            {
+                Width=790;Height=650;await Task.Delay(150);
+                var invoice=db.Post(Cart);Cart=new Basket();
+                db.Exec("update sales set day=@0 where id=@1",DateTime.Today.AddDays(-1).ToString("yyyy-MM-dd"),invoice.Id);
+                Go(5);
+                void ClickReport(string label)=>Page.GetVisualDescendants().OfType<Button>().Single(b=>b.Content?.ToString()==label)
+                    .RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
+                bool HasInvoice()=>Page.GetVisualDescendants().OfType<TextBlock>().Any(t=>t.Text?.Contains(invoice.Number)==true);
+                if(HasInvoice())throw new Exception("Today included yesterday");
+                ClickReport("Yesterday");await Task.Delay(100);if(!HasInvoice())throw new Exception("Yesterday missing invoice");
+                ClickReport("Today");await Task.Delay(100);if(HasInvoice())throw new Exception("Today filter failed");
+                ClickReport("Last 7 days");await Task.Delay(100);if(!HasInvoice())throw new Exception("Week missing invoice");
+                await Task.Delay(200);
+                using var capture=new RenderTargetBitmap(new PixelSize((int)Bounds.Width,(int)Bounds.Height));
+                capture.Render(this);capture.Save("report-filters.png");
+                ClickReport("Update");
+                ((Button)Actions.Children.Last()).RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
+                if(tab!=1 || Cart.ReplacesInvoice!=invoice.Id || db.InvoiceStatus(invoice.Id)!="")
+                    throw new Exception("Update did not create a safe draft");
+                Cart.Lines[0].Qty+=1000;
+                Checkout();
+                ((Button)Actions.Children.Last()).RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
+                for(int i=0;i<100&&busy;i++)await Task.Delay(50);
+                await Task.Delay(150);
+                if(DialogTitle.Text?.StartsWith("Updated invoice • "+invoice.Number)!=true ||
+                    !Form.GetVisualDescendants().OfType<Button>().Any(button=>button.Content?.ToString()=="Reprint"))
+                    throw new Exception("Updated invoice preview or Reprint missing");
+                using var updatedImage=new RenderTargetBitmap(new PixelSize((int)Bounds.Width,(int)Bounds.Height));
+                updatedImage.Render(this);updatedImage.Save("updated-invoice-preview.png");
+                db.Dispose();Directory.Delete(dir,true);
+                File.WriteAllText("capture-status.txt","OK report filters "+IntPtr.Size);
+                return;
+            }
+            if(Environment.GetCommandLineArgs().Contains("--capture-print-preview"))
+            {
+                Width=790;Height=560;
+                db.SaveInvoiceDesign(new BillDesign{Width=3.15f,AutoHeight=true,Columns=new[]{0,5,7,11}},"");
+                Preview(Cart);
+                await Task.Delay(400);
+                if(DialogScroll.Extent.Height>DialogScroll.Viewport.Height+1)throw new Exception("Bill preview needs scrolling");
+                using var capture=new RenderTargetBitmap(new PixelSize((int)Bounds.Width,(int)Bounds.Height));
+                capture.Render(this);capture.Save("fit-preview.png");
+                db.Dispose();Directory.Delete(dir,true);
+                File.WriteAllText("capture-status.txt","OK fit preview "+IntPtr.Size);
+                return;
+            }
             foreach (var i in new[] { 1, 2, 0, 1 })
             {
                 Go(i); await Task.Delay(550);
