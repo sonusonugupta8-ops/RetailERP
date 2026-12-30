@@ -101,10 +101,10 @@ public partial class MainWindow
         var medicines = B("Medicines", () => MedicineCatalogue());
         medicines.IsVisible = PharmacyEnabled;
         var add = B(profile == Business.Pharmacy ? "＋ Add stock" : "＋ " + profile.Product, () => Product(null), true);
-        var toolbar = Row("*,Auto,Auto,Auto", filter, B("CSV", Import), medicines, add);
+        var toolbar = Row("*,Auto,Auto,Auto", filter, B("Import / export", Import), medicines, add);
         var heading = new Border
         {
-            Background = Avalonia.Media.Brush.Parse("#18008F86"),
+            Classes = { "section" },
             CornerRadius = new Avalonia.CornerRadius(8),
             Padding = new Avalonia.Thickness(8, 10),
             Child = Row(columns, T(profile.Product + " details", 14, true), T("Available", 14, true),
@@ -413,16 +413,18 @@ public partial class MainWindow
         var date = selected ?? DateTime.Today; var iso = date.ToString("yyyy-MM-dd");
         var day = Box("dd-MM-yyyy", date.ToString("dd-MM-yyyy"));
         var box = Stack(Row("*,Auto,Auto,180", DateField(day), B("Show date", () => Overview(IndianDates.Parse(V(day)))), B("Today", () => Overview()), B("＋ New sale", () => Go(1), true)));
-        Button Card(string title, string value, Action action)
+        Button Card(string title, string value, Action action,bool featured=false)
         {
             var b = B("", action); b.Height = 96; b.HorizontalContentAlignment = Avalonia.Layout.HorizontalAlignment.Left;
-            b.Content = Stack(T(title), T(value, 23, true)); return b;
+            b.Classes.Add("metric");
+            if(featured)b.Classes.Add("featured");
+            b.Content = Stack(T(title,14), T(value, 26, true)); return b;
         }
         long Account(string account, string date) => long.Parse(db.One("select coalesce(sum(value),0) from journal where account=@0 and day between @1 and @2", account, date, iso));
         void Detail(int index) { Go(5); ShowAccounts(index, date); }
         void StockView(int filter) { Go(2); Inventory(filter); }
         var net = -Account("Sales", iso);
-        box.Children.Add(Row("*,*,*", Card("Net sales • ex tax", Money(net), () => Detail(3)), Card("Gross profit", Money(net - Account("Cost", iso)), () => Detail(9)), Card("Receivables", Money(Account("Receivable", "")), () => Detail(8))));
+        box.Children.Add(Row("*,*,*", Card("Net sales • ex tax", Money(net), () => Detail(3),true), Card("Gross profit", Money(net - Account("Cost", iso)), () => Detail(9)), Card("Receivables", Money(Account("Receivable", "")), () => Detail(8))));
         box.Children.Add(Row("*,*,*", Card("Purchases", Money(long.Parse(db.One("select coalesce(sum(-value),0) from journal j where account='Payable' and day=@0 and exists(select 1 from journal x where x.rowid=j.rowid-1 and x.account='Stock' and x.ref=j.ref)", iso))), () => Detail(5)),
         Card("Active products", db.One("select count(*) from items where active=1"), () => StockView(4)), Card("Low stock", db.One("select count(*) from items where active=1 and stock<=minimum"), () => StockView(1))));
         box.Children.Add(T("Sales • last seven days", 18, true));
@@ -443,7 +445,7 @@ public partial class MainWindow
         {
             Child = row,
             Padding = new Avalonia.Thickness(12, header ? 10 : 12),
-            Background = header ? Avalonia.Media.Brush.Parse("#20008F86") : Avalonia.Media.Brushes.Transparent,
+            Classes = { header ? "section" : "divider" },
             BorderBrush = Avalonia.Media.Brush.Parse("#4098A9BE"),
             BorderThickness = new Avalonia.Thickness(0, 0, 0, 1)
         };

@@ -83,8 +83,13 @@ public partial class MainWindow : Window
         finally { busy = false; IsEnabled = true; }
     }
     static string N(long x, int scale = 100) => (x / (decimal)scale).ToString("0.###", CultureInfo.InvariantCulture);
-    static TextBlock T(string s, double size = 15, bool bold = false) => new() { Text = s, FontSize = size, FontWeight = bold ? FontWeight.SemiBold : FontWeight.Normal, VerticalAlignment = VerticalAlignment.Center, TextWrapping = TextWrapping.Wrap };
-    static Border PriceTag(string amount) => new() { VerticalAlignment = VerticalAlignment.Center, Background = Brush.Parse("#22008F86"), CornerRadius = new CornerRadius(7), Padding = new Thickness(8,4), Child = T(amount, 16, true) };
+    static TextBlock T(string s, double size = 15, bool bold = false)
+    {
+        var text = new TextBlock { Text = s, FontSize = size <= 15 ? Math.Max(12,size-1) : size, FontWeight = bold ? FontWeight.SemiBold : FontWeight.Normal, VerticalAlignment = VerticalAlignment.Center, TextWrapping = TextWrapping.Wrap };
+        if(size<=14)text.Classes.Add("caption");
+        return text;
+    }
+    static Border PriceTag(string amount) => new() { VerticalAlignment = VerticalAlignment.Center, Classes = { "price" }, Padding = new Thickness(8,4), Child = T(amount, 16, true) };
     static TextBox Box(string hint, string value = "") => new() { Watermark = hint, Text = value };
     static string V(TextBox t) => t.Text?.Trim() ?? "";
     static StackPanel Stack(params Control[] items) { var s = new StackPanel { Spacing = 10 }; foreach (var i in items) s.Children.Add(i); return s; }
@@ -217,7 +222,7 @@ public partial class MainWindow : Window
     {
         Dismiss(); paymentKeys.Clear(); tab = index; Rail.Children.Clear(); Rail.Width = rail ? 48 : 176;
         var logo = B("", () => { rail = !rail; Go(tab); }); logo.Classes.Add("nav");
-        var mark = new PathIcon { Foreground = Brushes.White, Data = Geometry.Parse("M0,10 L28,0 28,10 0,20 Z M0,23 L17,17 17,27 0,33 Z"), Width = 25, Height = 32 };
+        var mark = new PathIcon { Foreground = Brush.Parse("#4C9772"), Data = Geometry.Parse("M0,10 L28,0 28,10 0,20 Z M0,23 L17,17 17,27 0,33 Z"), Width = 25, Height = 32 };
         logo.Content = rail ? mark : Row("Auto,*", mark, T("RetailERP", 21, true)); logo.Margin = new Thickness(0, 0, 0, 26); Rail.Children.Add(logo);
         for (int i = 0; i < tabs.Length; i++) { int j = i; var b = B(icons[i] + (rail ? "" : "    " + tabs[i]), () => Go(j), i == index); b.Classes.Add("nav"); b.FontSize = 16; ToolTip.SetTip(b, tabs[i]); Rail.Children.Add(b); }
         Status.Text = demo ? "Demo • local" : syncLabel; VM.Heading = index == 1 ? "New sale   ·   Draft" : tabs[index];

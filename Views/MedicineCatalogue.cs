@@ -174,7 +174,7 @@ public partial class MainWindow
         var headings = new Border
         {
             CornerRadius = new CornerRadius(6),
-            Background = Brush.Parse("#2093AAC2"),
+            Classes = { "section" },
             Padding = new Thickness(14,10),
             Child = Row(widths,T("Medicine",15,true),T("Composition",15,true),T("Manufacturer",15,true),
                 T("Available",15,true),T("   "))

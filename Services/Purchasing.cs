@@ -160,11 +160,14 @@ public sealed partial class Store
     }
 
     public void Purchase(string supplier, IReadOnlyList<PurchaseLine> lines, string invoice, string date, long paid)
+        => Purchase(supplier,lines,invoice,date,paid,receive:invoice!="");
+
+    public void Purchase(string supplier, IReadOnlyList<PurchaseLine> lines, string invoice, string date, long paid,bool receive)
     {
         Require(Manager, "Manager access required.");
         Require(lines.Count > 0, "Add a product first.");
         Require(invoice == invoice.Trim() && paid >= 0, "Check the invoice number and payment.");
-        if (invoice == "") Require(paid == 0, "Enter an invoice number before recording payment.");
+        if (!receive) Require(paid == 0, "Record payment when receiving stock.");
         else Require(date != "" && IndianDates.Store(IndianDates.Display(date)) == date && string.CompareOrdinal(date, Today) <= 0,
             "Enter an invoice date up to today.");
         foreach (var line in lines) line.Validate();
@@ -172,20 +175,23 @@ public sealed partial class Store
         Atomic(() =>
         {
             Require(One("select kind from parties where name=@0", supplier) == "Supplier", "Choose a registered supplier.");
-            if (invoice != "") Require(One("select r.id from receipts r join orders o on o.id=r.po where o.party=@0 and r.invoice=@1", supplier, invoice) == "", "This supplier invoice is already recorded.");
+            if (receive && invoice != "") Require(One("select r.id from receipts r join orders o on o.id=r.po where o.party=@0 and r.invoice=@1", supplier, invoice) == "", "This supplier invoice is already recorded.");
             EnsureTerms();
             bool first = true;
+            string paymentRef=invoice;
             foreach (var line in lines)
             {
                 var p = PurchaseLot(line);
                 Order(supplier, p.Sku, line.Units);
                 var id = long.Parse(One("select last_insert_rowid()"));
+                if(first && paymentRef=="")paymentRef="PO-"+id;
+                if(!receive && invoice!="")Set("fields/order-invoice/"+id,invoice);
                 Exec(@"insert into purchase_terms values(@0,@1,@2,@3,@4,@5,@6,@7,@8,@9)", id, p.Unit, line.Factor, line.Price,
-                    line.Discount, line.Gst, line.Net, line.Tax, invoice == "" ? "" : date, first ? paid : 0);
+                    line.Discount, line.Gst, line.Net, line.Tax, receive ? date : "", first ? paid : 0);
                 first = false;
-                if (invoice != "") Receive(id, line.Units, invoice);
+                if (receive) Receive(id, line.Units, invoice);
             }
-            if (paid > 0) Journal(invoice, supplier, "Payable", "Cash", paid);
+            if (paid > 0) Journal(paymentRef, supplier, "Payable", "Cash", paid);
             Audit("Purchase " + supplier + " " + invoice + " lines " + lines.Count + " cash " + paid);
         });
     }

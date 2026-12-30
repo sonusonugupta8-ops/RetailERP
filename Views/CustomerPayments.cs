@@ -60,7 +60,7 @@ public partial class MainWindow
         string gap = compactLabels ? "\n" : "  ";
         return new Border
         {
-            Background = Brush.Parse("#1400847D"),
+            Classes = { "section" },
             CornerRadius = new CornerRadius(6),
             Padding = new Thickness(10, 6),
             Child = Row("*,*,*", T("Credit limit" + gap + Money(account.Limit), 14),

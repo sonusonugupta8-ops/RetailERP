@@ -281,17 +281,17 @@ public partial class MainWindow
                 field.RaiseEvent(new KeyEventArgs{Key=Key.Enter,RoutedEvent=KeyDownEvent});
             }
             Scan("Search by name or phone","Test supp");
-            Entry("Blank for open order").Text="ST-101";
+            Entry("Optional invoice number").Text="ST-101";
             Scan("Search product or scan barcode","001987");
-            Page.GetVisualDescendants().OfType<ComboBox>().Single().SelectedIndex=1;
+            Page.GetVisualDescendants().OfType<ComboBox>().Single(c=>c.Items.Cast<object>().Any(value=>value.ToString()!.StartsWith("Strip"))).SelectedIndex=1;
             Entry("Quantity").Text="2";Entry("Unit price").Text="100";Entry("Discount").Text="10";
             await Shot("Purchase-entry");
             ClickPage("＋ Add item");Entry("Amount paid").Text="50";
             await Shot("Purchase-total");
-            ClickPage("Review purchase");
+            ClickPage("Receive stock");
             if(DialogTitle.Text!="Receive stock and post invoice?"||db.Find("TAB").Stock!=0)throw new Exception("Purchase review failed "+DialogTitle.Text+" "+Error.Text);
             ((Button)Actions.Children.First()).RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
-            ClickPage("Review purchase");Press(this,Key.Enter);
+            ClickPage("Receive stock");Press(this,Key.Enter);
             if(db.Find("TAB").Stock!=20000||db.Outstanding("Test supplier",true).Where(x=>x.Reference=="ST-101").Sum(x=>x.Due)!=14950)throw new Exception("Purchase ledger failed "+Error.Text);
             Go(2);
             var sample=new Medicine{Name="Example A",Strength="25 mg",Unit="tablet",Composition="Example ingredient",Form="Oral tablet"};

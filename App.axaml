@@ -10,6 +10,11 @@
     </Application.DataTemplates>
   
     <Application.Styles>
-        <FluentTheme />
+        <FluentTheme>
+            <FluentTheme.Palettes>
+                <ColorPaletteResources x:Key="Light" Accent="#265E4E" RegionColor="#F2F4EF" BaseHigh="#192A24" BaseMedium="#516159"/>
+                <ColorPaletteResources x:Key="Dark" Accent="#A1D8AC" RegionColor="#1B2520" BaseHigh="#EFF4EF" BaseMedium="#B7C7BD"/>
+            </FluentTheme.Palettes>
+        </FluentTheme>
     </Application.Styles>
 </Application>

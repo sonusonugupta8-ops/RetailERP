@@ -59,8 +59,9 @@ public class Basket
     public bool Interstate;
     public string OrderMode = "", Table = "";
     public List<string> MergedTables = new();
-    public IEnumerable<string> TableNames() => new[]{Table}.Concat(OrderMode=="Dine-in" ? MergedTables : new List<string>()).Where(t=>t!="").Distinct();
-    public string TableLabel() => Table=="" ? "" : (OrderMode=="Room"?"Room ":TableNames().Count()>1?"Tables ":"Table ")+string.Join(" + ",TableNames());
+    public List<string> MergedRooms = new();
+    public IEnumerable<string> TableNames() => new[]{Table}.Concat(OrderMode=="Room"?MergedRooms:MergedTables).Where(t=>t!="").Distinct();
+    public string TableLabel() => Table=="" ? "" : (OrderMode=="Room"?"Room":"Table")+(TableNames().Count()>1?"s ":" ")+string.Join(" + ",TableNames());
     public long Discount, Received, Upi, Credit;
     // -1 keeps the original fixed tender behaviour for older drafts and full payment.
     public long PaidNow = -1;

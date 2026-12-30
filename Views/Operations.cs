@@ -1,4 +1,5 @@
 using Avalonia.Controls;
+using Avalonia.Platform.Storage;
 using RetailERP.Models;
 using static RetailERP.Models.Basket;
 using System;
@@ -26,14 +27,78 @@ public partial class MainWindow
         Require(db.Manager, "Manager required.");
         var path = Box("CSV path", Path.Combine(Root, "products.csv"));
         const string header = "SKU,Name,Barcode,Price,Stock";
+        var csv=new FilePickerFileType("CSV files"){Patterns=new[]{"*.csv"}};
+        async void ChooseFile()
+        {
+            try
+            {
+                var files=await StorageProvider.OpenFilePickerAsync(new FilePickerOpenOptions{Title="Select product CSV",FileTypeFilter=new[]{csv}});
+                if(files.Count>0)path.Text=files[0].TryGetLocalPath() ?? throw new IOException("Choose a file on this PC.");
+            }
+            catch(Exception e){Error.Text=e.Message;}
+        }
+        async void ExportProducts()
+        {
+            try
+            {
+                var file=await StorageProvider.SaveFilePickerAsync(new FilePickerSaveOptions{Title="Export products",SuggestedFileName="Products.csv",DefaultExtension="csv",FileTypeChoices=new[]{csv},ShowOverwritePrompt=true});
+                if(file==null)return;
+                var target=file.TryGetLocalPath() ?? throw new IOException("Choose a folder on this PC.");
+                Require(string.Equals(Path.GetExtension(target),".csv",StringComparison.OrdinalIgnoreCase),"Choose a .csv file.");
+                string Cell(string text)=>text.IndexOfAny(new[]{',','"', '\r','\n'})<0?text:"\""+text.Replace("\"","\"\"")+"\"";
+                using(var writer=new StreamWriter(target,false,new System.Text.UTF8Encoding(true)))
+                {
+                    writer.WriteLine(header+",Type,Unit,Cost,Variant,Colour,Batch,Expiry,Serial,MRP,GST");
+                    long cursor=0;
+                    while(true)
+                    {
+                        var rows=db.Rows("select rowid,data,stock from items where rowid>@0 order by rowid limit 250",cursor);
+                        if(rows.Count==0)break;
+                        foreach(var row in rows)
+                        {
+                            var item=Read<Item>(row[1]);
+                            writer.WriteLine(string.Join(",",new[]{item.Sku,item.Name,item.Code,N(item.Rate),N(long.Parse(row[2]),1000),TypeOf(item).Name,item.Unit,N(item.Cost),item.Variant,item.Color,item.Batch,IndianDates.Display(item.Expiry),item.Serial,N(item.Mrp),N(item.Tax)}.Select(Cell)));
+                            cursor=long.Parse(row[0]);
+                        }
+                    }
+                }
+                Error.Text="Products exported to "+target;
+            }
+            catch(Exception e){Error.Text=e.Message;}
+        }
         var importType = new ComboBox { ItemsSource = Business.Types, SelectedItem = DefaultType };
         var map = Box("Source headers in target order", header);
-        Dialog("Import products", () => { }, "Preview", () =>
+        string[] AdditionalRequired(Business type)
+        {
+            var names=new List<string>{"Cost"};
+            if(type!=Business.Pharmacy)names.Add("Unit");
+            var visible=db.Visible(type);
+            if(type!=Business.Restaurant && visible.Contains(6))names.Add("Batch");
+            if(visible.Contains(8))names.Add("Serial");
+            return names.ToArray();
+        }
+        var required=T("",15,true);
+        var optional=T("",14);
+        var example=T("",14);
+        void ShowHeaders()
+        {
+            var type=(Business)importType.SelectedItem!;
+            var extra=AdditionalRequired(type);
+            required.Text=header+","+string.Join(",",extra);
+            optional.Text="Optional headers: "+string.Join(", ",new[]{"Type","Unit","Variant","Colour","Batch","Expiry","Serial"}.Concat(db.Fields(type)).Except(extra));
+            example.Text="Example row\nITEM-001,Sample item,,50,1,"+string.Join(",",extra.Select(h=>h switch{"Cost"=>"30","Unit"=>"pc","Batch"=>"B01",_=>"SN001"}));
+        }
+        importType.SelectionChanged+=(_,_)=>ShowHeaders();
+        ShowHeaders();
+        Dialog("Import / export products", () => { }, "Preview", () =>
         {
             var rows = File.ReadLines(V(path)).Take(502).ToList(); Require(rows.Count > 1 && rows.Count <= 501, "Use 1–500 rows.");
             var cols = rows[0].Split(',').Select(x => x.Trim()).ToArray();
             var mapped = V(map).Split(',').Select(x => x.Trim()).ToArray();
-            Require(mapped.Length == 5 && mapped.Distinct().Count() == 5 && mapped.All(x => cols.Count(c => c == x) == 1), "Match each target to one distinct source column.");
+            Require(mapped.Length == 5 && mapped.Distinct().Count() == 5,"Enter five distinct source headers in the order "+header+".");
+            var missing=mapped.Where(name=>!cols.Contains(name)).ToArray();
+            Require(missing.Length==0,"Missing CSV headers: "+string.Join(", ",missing));
+            Require(mapped.All(x=>cols.Count(c=>c==x)==1),"Each mapped header must appear only once.");
             var positions = mapped.Select(x => Array.IndexOf(cols, x)).ToArray(); var items = new List<Item>(); var errors = new List<string>();
             for (int i = 1; i < rows.Count; i++) try
                 {
@@ -47,6 +112,8 @@ public partial class MainWindow
                     var choice = (Business)importType.SelectedItem!;
                     var kind = Optional("Type");
                     if (kind != "") choice = Business.Types.SingleOrDefault(t => string.Equals(t.Name, kind, StringComparison.OrdinalIgnoreCase)) ?? throw new Exception("Unknown product type.");
+                    var absent=AdditionalRequired(choice).Where(h=>!cols.Contains(h,StringComparer.OrdinalIgnoreCase)).ToArray();
+                    Require(absent.Length==0,"Missing headers for "+choice.Name+": "+string.Join(", ",absent));
                     Require(Optional("Cost")!=""&&Get("Stock")!="","Cost and opening stock are required. Enter 0 if none.");
                     var p = new Item
                     {
@@ -72,7 +139,10 @@ public partial class MainWindow
                 catch (Exception e) { errors.Add("Row " + (i + 1) + " • " + e.Message); }
             Dialog("Preview • " + items.Count + " products", Import, errors.Count == 0 ? "Confirm import" : null, () => Work(() => db.Import(items), () => Go(2)),
             T(string.Join("\n", errors.Concat(items.Take(20).Select(p => p.Sku + " " + p.Name + " " + Money(p.Rate) + " × " + N(p.Stock, 1000))))));
-        }, T("Plain CSV • headers may be reordered"), T("Include Unit and Cost. Include Batch or Serial when enabled. Stock and Cost may be 0."), profile==Business.Mixed?importType:T(profile.Name+" (locked)"), T(header), map, path, B("Create blank template", () => { using var f = new StreamWriter(File.Open(V(path), FileMode.CreateNew)); f.WriteLine(header+",Unit,Cost,Batch,Serial"); Error.Text = "Template saved."; }));
+        }, profile==Business.Mixed?importType:T(profile.Name+" (locked)"),T("Required CSV headers",16,true),required,
+            T("Use a unique SKU and a product name. Price is the selling price per unit. Stock is opening quantity. Enter 0 for zero stock or cost. Include the Barcode header even if its values are blank.",14),
+            optional,example,T("Use 1–500 rows. Columns may be reordered. Avoid commas or quotes inside values. Use DD-MM-YYYY for expiry.",14),
+            T("Source header mapping • "+header,14,true),map,Row("*,Auto",path,B("Select from PC",ChooseFile)), Row("*,*",B("Create blank template", () => { using var f = new StreamWriter(File.Open(V(path), FileMode.CreateNew)); f.WriteLine(required.Text); Error.Text = "Template saved."; }),B("Export products…",ExportProducts)));
     }
     void Purchases()
     {
@@ -87,7 +157,7 @@ public partial class MainWindow
             var item = db.Find(r[2]);
             var button = B("", () =>
             {
-                var q = Box("Quantity", N(long.Parse(r[3]), 1000)); var inv = Box("Invoice number", r[4]); inv.IsReadOnly = reverse;
+                var q = Box("Quantity", N(long.Parse(r[3]), 1000)); var inv = Box("Optional invoice number", r[4]); inv.IsReadOnly = reverse;
                 Dialog(reverse ? "Purchase return" : "Receive stock", () => { }, "Confirm", () => { var n = Parse(V(q), 1000); var invoice = V(inv); ConfirmChange(reverse ? "Return stock?" : "Receive inventory?", Describe(item) + "\n" + r[1] + "   " + invoice + "\n" + N(n, 1000) + " " + item.Unit, () => { db.Receive(long.Parse(r[0]), n, invoice, reverse); Go(3); }); }, q, inv);
             });
             button.HorizontalContentAlignment = Avalonia.Layout.HorizontalAlignment.Stretch;
@@ -104,7 +174,7 @@ public partial class MainWindow
         }
         box.Children.Add(T("Open orders", 19, true));
         Heading();
-        foreach (var r in db.Rows("select id,party,sku,qty-received,'' from orders where received<qty order by id desc limit 50")) Add(r, false);
+        foreach (var r in db.Rows("select id,party,sku,qty-received,coalesce((select v from settings where k='fields/order-invoice/'||orders.id),'') from orders where received<qty order by id desc limit 50")) Add(r, false);
         var receiptTitle = T("Receipts • select to return",19,true);
         receiptTitle.Margin = new Avalonia.Thickness(0,18,0,8);
         box.Children.Add(receiptTitle);

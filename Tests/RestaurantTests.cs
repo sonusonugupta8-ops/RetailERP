@@ -82,6 +82,10 @@ static class RestaurantTests
         shop.DeleteRestaurantTable("Garden");
         Check(!shop.RestaurantTables().Contains("Garden"));
         shop.Draft(order,"Held");
+        var moved=shop.ChangeRestaurantTable(order,"1","5");
+        Check(moved.Id==order.Id && moved.Lines.Count==order.Lines.Count && shop.Resume(order.Id)!.Table=="5");
+        Check(!shop.TableOccupied("1") && shop.TableOccupied("5"));
+        order=shop.ChangeRestaurantTable(moved,"5","1");
         bool deleteBlocked=false;
         try {shop.DeleteRestaurantTable("1");}catch(InvalidOperationException){deleteBlocked=true;}
         Check(deleteBlocked);
@@ -110,6 +114,12 @@ static class RestaurantTests
         Check(shop.RestaurantTables(true).Contains("1"));
         var room=new Basket{OrderMode="Room",Table="1"};room.Add(shop.Find("DISH"));
         shop.Draft(room,"Held");
+        shop.SaveRestaurantTable("","102",true);
+        var shifted=shop.ChangeRestaurantTable(room,"1","102",true);
+        Check(shifted.Id==room.Id && shifted.Lines.Single().Product.Sku=="DISH" && shop.Resume(room.Id)!.Table=="102");
+        Check(!shop.TableOccupied("1",true) && shop.TableOccupied("102",true) && shop.TableOccupied("1"));
+        room=shop.ChangeRestaurantTable(shifted,"102","1",true);
+        shop.DeleteRestaurantTable("102",true);
         Check(shop.TableOccupied("1",true) && shop.TableOccupied("1"));
         bool roomBlocked=false;
         try{shop.Draft(new Basket{OrderMode="Room",Table="1"});}catch(InvalidOperationException){roomBlocked=true;}
@@ -120,7 +130,14 @@ static class RestaurantTests
         roomBlocked=false;
         try{shop.SaveRestaurantTable("1","102",true);}catch(InvalidOperationException){roomBlocked=true;}
         Check(roomBlocked);
+        shop.SaveRestaurantTable("","102",true);
+        var otherRoom=new Basket{OrderMode="Room",Table="102",Discount=150};otherRoom.Add(shop.Find("DISH"));shop.Draft(otherRoom,"Held");
+        room=shop.MergeRestaurantTables(room,new[]{"1","102"});
+        Check(shop.Resume(otherRoom.Id)==null && shop.Resume(room.Id)!.TableNames().Contains("102"));
+        Check(room.Lines.Single().Qty==2000 && room.Discount==150 && shop.TableOccupied("102",true));
         var roomBill=shop.Post(room);
+        Check(roomBill.TableLabel()=="Rooms 1 + 102" && !shop.TableOccupied("102",true));
+        shop.DeleteRestaurantTable("102",true);
         Check(roomBill.OrderMode=="Room" && roomBill.Table=="1" && !shop.TableOccupied("1",true));
         shop.DeleteRestaurantTable("1",true);
         Check(shop.RestaurantTables(true).Count==0 && shop.TableOccupied("1"));
@@ -166,6 +183,11 @@ static class RestaurantTests
         shop.Purchase("Food supplier",new[]{new PurchaseLine{Product=pricedBatch,Quantity=1000,Price=1500,SellingRate=3500,Mrp=4000,Batch="LOT-1"}},"SUP-MRP",Store.Today,0);
         var mrpLot=shop.RestaurantBatches(new Basket(),pricedBatch).Single();
         Check(mrpLot.Mrp==4000 && mrpLot.Rate==3500 && shop.Find(pricedBatch.Sku).Mrp==0);
+        var receivedLine=new[]{new PurchaseLine{Product=mrpLot,Quantity=1000,Price=mrpLot.Cost,Batch=mrpLot.Batch}};
+        shop.Purchase("Food supplier",receivedLine,"",Store.Today,500,true);
+        Check(shop.Find(mrpLot.Sku).Stock==2000 && shop.One("select invoice from receipts order by id desc limit 1")=="");
+        shop.Purchase("Food supplier",receivedLine,"PENDING-1","",0,false);
+        Check(shop.Find(mrpLot.Sku).Stock==2000 && shop.One("select received from orders order by id desc limit 1")=="0");
         Check(shop.Reconcile()=="Balanced");
         Console.WriteLine("Restaurant availability, purchase exclusion, optional stock, merged tables, rooms and takeaway passed");
     }

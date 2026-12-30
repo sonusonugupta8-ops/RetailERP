@@ -33,7 +33,7 @@ public sealed partial class Store
     }
     public void Receive(long id, long qty, string invoice, bool reverse = false)
     {
-        Require(Manager && qty > 0 && invoice != "", "Manager, quantity and invoice required.");
+        Require(Manager && qty > 0, "Manager and positive quantity required.");
         Atomic(() =>
         {
             var r = Rows(reverse ? @"select party,sku,cost,r.qty-returned,r.invoice from receipts r join orders o on o.id=r.po where r.id=@0" :
@@ -56,7 +56,8 @@ public sealed partial class Store
                 Exec("insert into receipts(po,qty,invoice,day) values(@0,@1,@2,@3)", id, qty, invoice, day);
             }
             Exec("update items set stock=stock+@1 where sku=@0", p.Sku, qty);
-            Move(p.Sku, qty, invoice); PostReceipt(id,reverse,qty,invoice,r[0],long.Parse(r[2]),day); Audit("Receipt " + invoice + " " + qty);
+            var reference=invoice!=""?invoice:"PO-"+(reverse?One("select po from receipts where id=@0",id):id.ToString());
+            Move(p.Sku, qty, reference); PostReceipt(id,reverse,qty,reference,r[0],long.Parse(r[2]),day); Audit("Receipt " + reference + " " + qty);
         });
     }
     public long VoidSale(string id)

@@ -20,7 +20,7 @@ public partial class MainWindow
     {
         db.Price(Cart); search = Box("");
         if(Cart.ReplacesInvoice!="")VM.Heading="Update invoice · "+Cart.EditingInvoiceNumber;
-        search.Height = 48; search.FontSize = 16; search.BorderBrush = Brush.Parse("#00847D"); search.VerticalContentAlignment = VerticalAlignment.Center;
+        search.Height = 48; search.FontSize = 16; search.BorderBrush = Brush.Parse("#438168"); search.VerticalContentAlignment = VerticalAlignment.Center;
         var results = Stack(); var popup = new ScrollViewer { Content = results, MaxHeight = Math.Min(160, Math.Max(75, Bounds.Height - 520)), IsVisible = false };
         void Add(Item p)
         {
@@ -160,7 +160,7 @@ public partial class MainWindow
         TextBlock Right(string text) { var t = T(text, 16, true); t.HorizontalAlignment = HorizontalAlignment.Right; return t; }
         var kinds = Cart.Lines.Select(x => TypeOf(x.Product)).Distinct().ToArray();
         var billingType = profile == Business.Mixed && kinds.Length == 1 ? kinds[0] : profile;
-        var head = new Border { Padding = new Thickness(12, 10), Background = Brush.Parse("#2093AAC2"), Child = Row(widths, T(billingType.Product, 15, true), T(kinds.Any(k=>k!=billingType) ? "Details" : billingType.Column, 15, true), T("Quantity", 15, true), Right("Rate"), Right("Amount"), T("")) };
+        var head = new Border { Padding = new Thickness(12, 10), Classes = { "section" }, Child = Row(widths, T(billingType.Product, 15, true), T(kinds.Any(k=>k!=billingType) ? "Details" : billingType.Column, 15, true), T("Quantity", 15, true), Right("Rate"), Right("Amount"), T("")) };
         var list = new ListBox
         {
             ItemsSource = Cart.Lines,
@@ -211,7 +211,7 @@ public partial class MainWindow
                     B("Free "+N(l.FreeQty,1000),()=>FreeQuantity(l)));
                 var detail=T(TypeOf(p).Summary(p));detail.IsVisible=profile!=Business.Restaurant;
                 var row=Row(widths,label,detail,quantity,rateButton,PriceTag(Money(l.Gross)),remove);
-                row.MinHeight = compact ? 32 : 60; return new Border { Child = row, BorderThickness = new Thickness(0, 0, 0, 1), BorderBrush = Brush.Parse("#5098A9BE") };
+                row.MinHeight = compact ? 32 : 60; return new Border { Child = row, BorderThickness = new Thickness(0, 0, 0, 1), Classes = { "divider" } };
             })
         };
         var catalogue=B("Medicines",()=>MedicineCatalogue());

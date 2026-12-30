@@ -70,20 +70,46 @@ public sealed partial class Store
     public bool TableOccupied(string table, bool room=false) => Rows("select data from drafts where state in ('Active','Held')")
         .Select(row=>Read<Basket>(row[0])).Any(order=>order.OrderMode==(room?"Room":"Dine-in") && order.TableNames().Contains(table));
 
-    public Basket MergeRestaurantTables(Basket input, IEnumerable<string> tables)
+    public Basket ChangeRestaurantTable(Basket input,string source,string destination,bool room=false)
     {
-        Require(input.OrderMode=="Dine-in" && input.Table!="","Select a dine-in table first.");
-        Require(input.Number=="" && input.ReplacesInvoice=="","Merge tables on an open order before completing its bill.");
-        var order=Read<Basket>(Pack(input));
-        var selected=tables.Distinct().ToList();
-        Require(selected.Contains(order.Table),"Keep the main table selected.");
+        Basket? moved=null;
         Atomic(() =>
         {
-            Require(selected.All(RestaurantTables().Contains),"A selected table no longer exists.");
+            string data=One("select data from drafts where id=@0 and state in ('Active','Held')",input.Id);
+            Require(data!="","This order is no longer open.");
+            var order=Read<Basket>(data);
+            var label=room?"room":"table";
+            Require(order.OrderMode==(room?"Room":"Dine-in") && order.ReplacesInvoice=="" && order.TableNames().Contains(source),"Select an open "+label+" order.");
+            Require(RestaurantTables(room).Contains(destination) && !TableOccupied(destination,room),"Choose a free "+label+".");
+            if(order.Table==source)order.Table=destination;
+            else
+            {
+                var linked=room?order.MergedRooms:order.MergedTables;
+                linked[linked.IndexOf(source)]=destination;
+            }
+            Draft(order);
+            Audit("Moved "+label+" "+source+" to "+destination);
+            moved=order;
+        });
+        return moved!;
+    }
+
+    public Basket MergeRestaurantTables(Basket input, IEnumerable<string> tables)
+    {
+        bool room=input.OrderMode=="Room";
+        string label=room?"room":"table";
+        Require((room || input.OrderMode=="Dine-in") && input.Table!="","Select a "+label+" first.");
+        Require(input.Number=="" && input.ReplacesInvoice=="","Select an open order before merging.");
+        var order=Read<Basket>(Pack(input));
+        var selected=tables.Distinct().ToList();
+        Require(selected.Contains(order.Table),"Keep the main "+label+" selected.");
+        Atomic(() =>
+        {
+            Require(selected.All(RestaurantTables(room).Contains),"A selected "+label+" no longer exists.");
             foreach(var row in Rows("select data from drafts where id<>@0 and state in ('Active','Held')",order.Id))
             {
                 var other=Read<Basket>(row[0]);
-                if(other.OrderMode!="Dine-in" || !other.TableNames().Intersect(selected).Any())continue;
+                if(other.OrderMode!=order.OrderMode || !other.TableNames().Intersect(selected).Any())continue;
                 Require(other.ReplacesInvoice=="" && other.ExchangeOf=="" && order.ExchangeOf=="","Finish the invoice edit or exchange before merging.");
                 Require(other.Customer==order.Customer && other.Interstate==order.Interstate,"Use the same customer and tax settings on both orders before merging.");
                 Require(new[]{order,other}.All(b=>b.Received==0 && b.Credit==0 && b.Upi==0 && b.PaidNow<0 && b.Reference==""),
@@ -104,9 +130,10 @@ public sealed partial class Store
                 Exec("delete from drafts where id=@0",other.Id);
             }
             order.Calculate();
-            order.MergedTables=selected.Where(t=>t!=order.Table).ToList();
+            var linked=selected.Where(t=>t!=order.Table).ToList();
+            if(room)order.MergedRooms=linked;else order.MergedTables=linked;
             Draft(order);
-            Audit("Updated temporary table group: "+order.TableLabel());
+            Audit("Updated temporary "+label+" group: "+order.TableLabel());
         });
         return order;
     }

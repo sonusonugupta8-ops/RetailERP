@@ -63,7 +63,7 @@ public partial class MainWindow
             await Task.Delay(150);Product(db.Find("Jeera rice"));await Task.Delay(150);
             using(var shot=new RenderTargetBitmap(new PixelSize((int)Bounds.Width,(int)Bounds.Height))){shot.Render(this);shot.Save("restaurant-product-categories.png");}
             Dismiss();PurchaseEditor();await Task.Delay(100);
-            var invoiceInput=Page.GetVisualDescendants().OfType<TextBox>().Single(t=>t.Watermark?.ToString()=="Blank for open order");
+            var invoiceInput=Page.GetVisualDescendants().OfType<TextBox>().Single(t=>t.Watermark?.ToString()=="Optional invoice number");
             invoiceInput.Text="SUP-PRESERVED";
             var productInput=Page.GetVisualDescendants().OfType<TextBox>().Single(t=>t.Watermark?.ToString()=="Search product or scan barcode");
             productInput.Text="Mineral water new";
@@ -85,7 +85,7 @@ public partial class MainWindow
             db.Party("Test supplier","","Supplier",0);
             Page.GetVisualDescendants().OfType<TextBox>().Single(t=>t.Watermark?.ToString()=="Search by name or phone").Text="Test supplier";
             Page.GetVisualDescendants().OfType<TextBox>().Single(t=>t.Watermark?.ToString()=="Quantity").Text="10";
-            void ReviewPurchase()=>Page.GetVisualDescendants().OfType<Button>().Single(b=>b.Content?.ToString()=="Review purchase").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            void ReviewPurchase()=>Page.GetVisualDescendants().OfType<Button>().Single(b=>b.Content?.ToString()=="Receive stock").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
             ReviewPurchase();
             if(DialogTitle.Text!="Receive stock and post invoice?" || productInput.Text!="" || db.One("select count(*) from orders")!="0")throw new Exception("Review did not include selected item safely: "+Error.Text);
             Actions.Children.OfType<Button>().Single(b=>b.Content?.ToString()?.StartsWith("Back")==true).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));

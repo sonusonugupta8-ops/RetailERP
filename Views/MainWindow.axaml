@@ -2,21 +2,42 @@
  xmlns:vm="using:RetailERP.ViewModels" x:DataType="vm:MainWindowViewModel" x:Class="RetailERP.Views.MainWindow"
  Title="RetailERP" WindowState="Maximized" Width="1120" Height="760" MinWidth="790" MinHeight="560" FontFamily="avares://Avalonia.Fonts.Inter/Assets#Inter" FontSize="15">
  <Window.Resources>
+  <ResourceDictionary>
+   <ResourceDictionary.ThemeDictionaries>
+    <ResourceDictionary x:Key="Light">
+     <SolidColorBrush x:Key="Desk" Color="#EEF1E9"/><SolidColorBrush x:Key="Surface" Color="#FFFFFF"/><SolidColorBrush x:Key="Line" Color="#D5DED4"/><SolidColorBrush x:Key="Ink" Color="#1B3029"/><SolidColorBrush x:Key="Tint" Color="#EDF3EC"/>
+    </ResourceDictionary>
+    <ResourceDictionary x:Key="Dark">
+     <SolidColorBrush x:Key="Desk" Color="#151D19"/><SolidColorBrush x:Key="Surface" Color="#202C26"/><SolidColorBrush x:Key="Line" Color="#415549"/><SolidColorBrush x:Key="Ink" Color="#EDF4ED"/><SolidColorBrush x:Key="Tint" Color="#314438"/>
+    </ResourceDictionary>
+   </ResourceDictionary.ThemeDictionaries>
   <SolidColorBrush x:Key="TextControlPlaceholderForeground" Color="#768499"/>
   <SolidColorBrush x:Key="TextControlBorderBrushFocused" Color="#00847D"/>
+ </ResourceDictionary>
  </Window.Resources>
  <Window.Styles>
-  <Style Selector="Button"><Setter Property="CornerRadius" Value="9"/><Setter Property="Padding" Value="14,9"/><Setter Property="BorderBrush" Value="#8098A9BE"/><Setter Property="BorderThickness" Value="1"/><Setter Property="Background" Value="#0E008F86"/><Setter Property="HorizontalContentAlignment" Value="Center"/></Style>
-  <Style Selector="Button:pointerover"><Setter Property="BorderBrush" Value="#008F86"/><Setter Property="Background" Value="#22008F86"/></Style>
+  <Style Selector="Window"><Setter Property="Foreground" Value="{DynamicResource Ink}"/></Style>
+  <Style Selector="TextBox, ComboBox"><Setter Property="Background" Value="{DynamicResource Surface}"/><Setter Property="BorderBrush" Value="{DynamicResource Line}"/><Setter Property="Foreground" Value="{DynamicResource Ink}"/><Setter Property="CornerRadius" Value="9"/></Style>
+  <Style Selector="CheckBox, RadioButton"><Setter Property="Foreground" Value="{DynamicResource Ink}"/></Style>
+  <Style Selector="Button"><Setter Property="Foreground" Value="{DynamicResource Ink}"/><Setter Property="FontWeight" Value="Medium"/></Style>
+  <Style Selector="Border.section"><Setter Property="Background" Value="{DynamicResource Tint}"/><Setter Property="CornerRadius" Value="8"/></Style>
+  <Style Selector="Border.divider"><Setter Property="BorderBrush" Value="{DynamicResource Line}"/></Style>
+  <Style Selector="Border.price"><Setter Property="Background" Value="{DynamicResource Tint}"/><Setter Property="CornerRadius" Value="12"/></Style>
+  <Style Selector="TextBlock.caption"><Setter Property="LetterSpacing" Value="0.15"/></Style>
+  <Style Selector="Button"><Setter Property="CornerRadius" Value="9"/><Setter Property="Padding" Value="14,9"/><Setter Property="BorderBrush" Value="{DynamicResource Line}"/><Setter Property="BorderThickness" Value="1"/><Setter Property="Background" Value="{DynamicResource Surface}"/><Setter Property="HorizontalContentAlignment" Value="Center"/></Style>
+  <Style Selector="Button:pointerover"><Setter Property="BorderBrush" Value="#235B49"/><Setter Property="Background" Value="#22008F86"/></Style>
   <Style Selector="ListBoxItem"><Setter Property="Padding" Value="12,3"/><Setter Property="HorizontalContentAlignment" Value="Stretch"/></Style>
-  <Style Selector="Button.nav"><Setter Property="Foreground" Value="White"/><Setter Property="BorderThickness" Value="0"/><Setter Property="HorizontalContentAlignment" Value="Left"/><Setter Property="Height" Value="48"/></Style>
-  <Style Selector="Button.primary"><Setter Property="Background" Value="#008F86"/><Setter Property="Foreground" Value="White"/><Setter Property="FontWeight" Value="SemiBold"/></Style>
-  <Style Selector="Button.primary:pointerover /template/ ContentPresenter"><Setter Property="Background" Value="#00766F"/><Setter Property="Foreground" Value="White"/></Style>
+  <Style Selector="Button.nav"><Setter Property="Background" Value="Transparent"/><Setter Property="Foreground" Value="{DynamicResource Ink}"/><Setter Property="BorderThickness" Value="0"/><Setter Property="HorizontalContentAlignment" Value="Left"/><Setter Property="Height" Value="48"/></Style>
+  <Style Selector="Button.primary"><Setter Property="Background" Value="#235B49"/><Setter Property="Foreground" Value="White"/><Setter Property="FontWeight" Value="SemiBold"/></Style>
+  <Style Selector="Button.primary:pointerover /template/ ContentPresenter"><Setter Property="Background" Value="#174936"/><Setter Property="Foreground" Value="White"/></Style>
   <Style Selector="TextBox"><Setter Property="CornerRadius" Value="8"/><Setter Property="MinHeight" Value="36"/></Style>
+  <Style Selector="Button.nav.primary"><Setter Property="Background" Value="{DynamicResource Tint}"/><Setter Property="Foreground" Value="{DynamicResource Ink}"/></Style>
+  <Style Selector="Button.metric"><Setter Property="CornerRadius" Value="16"/><Setter Property="Padding" Value="16,12"/></Style>
+  <Style Selector="Button.featured"><Setter Property="Background"><LinearGradientBrush StartPoint="0%,0%" EndPoint="100%,100%"><GradientStop Offset="0" Color="#123C32"/><GradientStop Offset="1" Color="#397253"/></LinearGradientBrush></Setter><Setter Property="Foreground" Value="White"/></Style>
  </Window.Styles>
  <Grid>
-  <Grid x:Name="Shell" ColumnDefinitions="Auto,*" IsVisible="False">
-   <Border Background="#10223D" Padding="6,18"><StackPanel Name="Rail" Spacing="6"/></Border>
+  <Grid Background="{DynamicResource Desk}" x:Name="Shell" ColumnDefinitions="Auto,*" IsVisible="False">
+   <Border Background="{DynamicResource Surface}" BorderBrush="{DynamicResource Line}" BorderThickness="0,0,1,0" Padding="6,18"><StackPanel Name="Rail" Spacing="6"/></Border>
    <Grid Grid.Column="1" RowDefinitions="Auto,*" Margin="18,12">
     <Grid ColumnDefinitions="*,Auto,Auto,Auto" Height="60">
      <TextBlock Text="{Binding Heading}" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" FontSize="26" FontWeight="SemiBold"/>
@@ -24,11 +45,11 @@
      <Button Name="ImportStatus" Grid.Column="2" IsVisible="False" VerticalAlignment="Center" Classes="primary" Margin="0,0,6,0"/>
      <Button Name="Identity" Grid.Column="3" VerticalAlignment="Center" MaxWidth="245"/>
     </Grid>
-    <ContentControl Name="Page" Grid.Row="1" HorizontalContentAlignment="Stretch" VerticalContentAlignment="Stretch"/>
+    <Border Grid.Row="1" Background="{DynamicResource Surface}" BorderBrush="{DynamicResource Line}" BorderThickness="1" CornerRadius="16" Padding="8"><ContentControl Name="Page" HorizontalContentAlignment="Stretch" VerticalContentAlignment="Stretch"/></Border>
    </Grid>
   </Grid>
   <Border Name="Shade" Background="#A010223D" IsVisible="False" Padding="16">
-   <Border Name="DialogPanel" Background="{DynamicResource SystemControlBackgroundAltHighBrush}" Width="510" VerticalAlignment="Center" CornerRadius="12" Padding="24">
+   <Border Name="DialogPanel" Background="{DynamicResource Surface}" BorderBrush="{DynamicResource Line}" BorderThickness="1" Width="510" VerticalAlignment="Center" CornerRadius="16" Padding="24">
     <Grid RowDefinitions="Auto,*,Auto">
      <TextBlock Name="DialogTitle" FontSize="23" FontWeight="SemiBold" Margin="0,0,0,14"/>
      <ScrollViewer Name="DialogScroll" Grid.Row="1"><StackPanel Name="Form" Spacing="8"/></ScrollViewer>

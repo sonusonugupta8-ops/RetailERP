@@ -63,7 +63,7 @@ public partial class MainWindow
         Require(db.Manager, "Ask a manager to record purchases.");
         VM.Heading = "New purchase";
         var supplier = Box("Search by name or phone");
-        var invoice = Box("Blank for open order");
+        var invoice = Box("Optional invoice number");
         var date = Box("DD-MM-YYYY", IndianDates.Display(Store.Today));
         var product = Box("Search product or scan barcode");
         var qty = Box("Quantity", "1"); var price = Box("Unit price"); var gst = Box("GST %", "0");
@@ -224,23 +224,23 @@ public partial class MainWindow
             lines.Add(line); product.Text = ""; selected=null; qty.Text = "1"; discount.Text = gst.Text = "0";
             Render();
         }
-        void Review()
+        void Review(bool receive)
         {
             if(selected!=null)Add();
             else Require(V(product) == "", "Choose a product from the search results or use + New item first.");
             Require(lines.Count > 0, "Select and add at least one product.");
-            string party = V(supplier), number = V(invoice), day = number == "" ? "" : IndianDates.Store(V(date));
+            string party = V(supplier), number = V(invoice), day = receive ? IndianDates.Store(V(date)) : "";
             Require(party != "" && db.Suppliers(party).Contains(party), "Choose a registered supplier from the list.");
             long cash = Amount(paid), total = lines.Sum(l => l.Total);
             Require(cash >= 0 && cash <= total, "Paid amount must be between zero and the total.");
-            Require(number != "" || cash == 0, "Enter the invoice number to receive stock and record payment.");
-            Require(number == "" || day != "" && string.CompareOrdinal(day, Store.Today) <= 0, "Enter an invoice date up to today.");
-            string message = party + "   " + (number == "" ? "Open order • stock unchanged" : number + "   " + IndianDates.Display(day)) +
+            Require(receive || cash == 0, "Record payment when receiving stock.");
+            Require(!receive || day != "" && string.CompareOrdinal(day, Store.Today) <= 0, "Enter an invoice date up to today.");
+            string message = party + "   " + number + "   " + (receive ? IndianDates.Display(day) : "Open order • awaiting delivery") +
                 "\n\n" + string.Join("\n", lines.Select(Summary)) + "\n\n" + totals.Text +
-                (number == "" ? "" : "\nCash paid  " + Money(cash) + "     Outstanding  " + Money(total - cash));
-            ConfirmChange(number == "" ? "Place purchase order?" : "Receive stock and post invoice?", message, () =>
+                (!receive ? "" : "\nCash paid  " + Money(cash) + "     Outstanding  " + Money(total - cash));
+            ConfirmChange(receive ? "Receive stock and post invoice?" : "Place purchase order?", message, () =>
             {
-                db.Purchase(party, lines, number, day, cash); Go(3);
+                db.Purchase(party, lines, number, day, cash,receive); Go(3);
             });
         }
         var newItem=B("＋ New item",()=>Product(null,created:p=>
@@ -258,6 +258,6 @@ public partial class MainWindow
             sellingField,Row("*,Auto", preview, B("＋ Add item", Add, true)), items);
         Update();
         Page.Content = Down("*,Auto,Auto", new ScrollViewer { Content = body }, totals,
-            Row("140,*,Auto,Auto", Field("Cash paid ₹", paid), balance, B("Cancel", () => Go(3)), B("Review purchase", Review, true)));
+            Row("120,*,Auto,Auto,Auto", Field("Cash paid ₹", paid), balance, B("Cancel", () => Go(3)), B("Save open order",()=>Review(false)), B("Receive stock",()=>Review(true),true)));
     }
 }

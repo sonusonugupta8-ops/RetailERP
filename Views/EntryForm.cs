@@ -31,8 +31,8 @@ public partial class MainWindow
         var heading = T(title,16,true);
         var band = new Border
         {
-            Child = heading, CornerRadius = new CornerRadius(5),
-            Padding = new Thickness(8,4), Background = Brush.Parse("#2200847D")
+            Child = heading, Classes = { "section" },
+            Padding = new Thickness(10,6)
         };
         return Stack(new Control[]{band}.Concat(fields).ToArray());
     }
