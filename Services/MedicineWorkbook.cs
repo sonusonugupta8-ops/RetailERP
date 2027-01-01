@@ -76,6 +76,50 @@ public static class MedicineWorkbook
     public static IEnumerable<Medicine> Read(string path, Action<string,string>? reject = null,
         Action<int>? indexed = null, CancellationToken token = default)
     {
+        bool header = false, any = false;
+
+        var columns = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+        foreach(var (number,cells) in ReadSheet(path,indexed,token,reject))
+        {
+            Medicine m;
+            try
+            {
+                if (!header)
+                {
+                    foreach (var cell in cells)
+                    {
+                        Require(Headers.Contains(cell.Value, StringComparer.OrdinalIgnoreCase) && !columns.ContainsKey(cell.Value),
+                            "Unexpected or duplicate header " + cell.Value + ". Use the medicine template.");
+                        columns.Add(cell.Value, cell.Key);
+                    }
+                    Require(columns.ContainsKey("Name"), "The Name column is required.");
+                    header = true;
+                    continue;
+                }
+                any = true;
+                Require(cells.Keys.All(columns.ContainsValue), "Values found outside the header columns.");
+                string Get(string field) => columns.TryGetValue(field, out int i) && cells.TryGetValue(i, out var value) ? value : "";
+                m = new Medicine
+                {
+                    Name = Get("Name"), Strength = Get("Strength"), Composition = Get("Composition"),
+                    Form = Get("Dosage form"), Unit = Get("Unit"), Manufacturer = Get("Manufacturer"),
+                    Description = Get("Description"), SideEffects = Get("Side effects")
+                };
+                m.Validate();
+            }
+            catch (Exception e) when (e is InvalidOperationException || e is ArgumentException || e is OverflowException)
+            {
+                if (!header || reject == null) throw new InvalidDataException("Excel row " + number + " • " + e.Message, e);
+                any = true;
+                reject(number, e.Message);
+                continue;
+            }
+            yield return m;
+        }
+        Require(any, "Add medicine rows below the headers on the first sheet.");
+    }
+    internal static IEnumerable<(string number, Dictionary<int,string> cells)> ReadSheet(string path, Action<int>? indexed=null, CancellationToken token=default, Action<string,string>? reject=null)
+    {
         Require(Path.GetExtension(path).Equals(".xlsx", StringComparison.OrdinalIgnoreCase), "Choose an Excel .xlsx workbook.");
         using var file = File.OpenRead(path);
         Require(file.Length <= 200L * 1024 * 1024, "Choose a workbook up to 200 MB.");
@@ -113,19 +157,17 @@ public static class MedicineWorkbook
             return values.ReadString();
         }
 
-        bool header = false, any = false;
-        int ordinal = 0;
-        var columns = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+        int ordinal=0;
         var sheetPath = target![0] == '/' ? target.Substring(1) : "xl/" + target;
         foreach (var row in Elements(zip, sheetPath, "row", token))
         {
             ordinal++;
             Require(ordinal <= 1048576, "Exceeded Excel worksheet row limit.");
             var number = int.TryParse((string?)row.Attribute("r"), out int rowId) ? rowId.ToString() : ordinal.ToString();
-            Medicine m;
+            var cells = new Dictionary<int,string>();
             try
             {
-                var cells = new Dictionary<int, string>();
+
                 foreach (var cell in row.Elements().Where(c => c.Name.LocalName == "c"))
                 {
                     var type = (string?)cell.Attribute("t");
@@ -135,38 +177,10 @@ public static class MedicineWorkbook
                     if (value != "") cells.Add(Column((string?)cell.Attribute("r") ?? ""), value);
                 }
                 if (cells.Count == 0) continue;
-                if (!header)
-                {
-                    foreach (var cell in cells)
-                    {
-                        Require(Headers.Contains(cell.Value, StringComparer.OrdinalIgnoreCase) && !columns.ContainsKey(cell.Value),
-                            "Unexpected or duplicate header " + cell.Value + ". Use the medicine template.");
-                        columns.Add(cell.Value, cell.Key);
-                    }
-                    Require(columns.ContainsKey("Name"), "The Name column is required.");
-                    header = true;
-                    continue;
-                }
-                any = true;
-                Require(cells.Keys.All(columns.ContainsValue), "Values found outside the header columns.");
-                string Get(string field) => columns.TryGetValue(field, out int i) && cells.TryGetValue(i, out var value) ? value : "";
-                m = new Medicine
-                {
-                    Name = Get("Name"), Strength = Get("Strength"), Composition = Get("Composition"),
-                    Form = Get("Dosage form"), Unit = Get("Unit"), Manufacturer = Get("Manufacturer"),
-                    Description = Get("Description"), SideEffects = Get("Side effects")
-                };
-                m.Validate();
             }
-            catch (Exception e) when (e is InvalidOperationException || e is ArgumentException || e is OverflowException)
-            {
-                if (!header || reject == null) throw new InvalidDataException("Excel row " + number + " • " + e.Message, e);
-                any = true;
-                reject(number, e.Message);
-                continue;
-            }
-            yield return m;
+            catch(Exception e) when(reject!=null && ordinal>1 && (e is InvalidOperationException || e is ArgumentException || e is OverflowException))
+            { reject(number,e.Message); continue; }
+            yield return (number,cells);
         }
-        Require(any, "Add medicine rows below the headers on the first sheet.");
     }
 }

@@ -32,7 +32,7 @@ public partial class MainWindow
         {
             try
             {
-                var files=await StorageProvider.OpenFilePickerAsync(new FilePickerOpenOptions{Title="Select product CSV",FileTypeFilter=new[]{csv}});
+                var files=await StorageProvider.OpenFilePickerAsync(new FilePickerOpenOptions{Title="Select product file",FileTypeFilter=profile==Business.Restaurant?new[]{new FilePickerFileType("Menu spreadsheet"){Patterns=new[]{"*.csv","*.xlsx"}}}:new[]{csv}});
                 if(files.Count>0)path.Text=files[0].TryGetLocalPath() ?? throw new IOException("Choose a file on this PC.");
             }
             catch(Exception e){Error.Text=e.Message;}
@@ -67,6 +67,16 @@ public partial class MainWindow
             catch(Exception e){Error.Text=e.Message;}
         }
         var importType = new ComboBox { ItemsSource = Business.Types, SelectedItem = DefaultType };
+        if(profile==Business.Restaurant)
+        {
+            Dialog("Import / export menu",()=>{}, "Match columns",()=>MapRestaurantMenu(V(path)),
+                T("Choose a CSV or Excel workbook with headers in the first row. Match its columns before previewing up to 500 menu items."),
+                Row("*,Auto",path,B("Select from PC",ChooseFile)),Row("*,*",B("Create blank template",()=>{
+                    using var writer=new StreamWriter(File.Open(V(path),FileMode.CreateNew));
+                    writer.WriteLine("Name,Selling Price,Category Name,Item Type,SKU");Error.Text="Template saved.";
+                }),B("Export products…",ExportProducts)));
+            return;
+        }
         var map = Box("Source headers in target order", header);
         string[] AdditionalRequired(Business type)
         {

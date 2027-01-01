@@ -22,6 +22,7 @@
 
 	<ItemGroup>
 		<Reference Include="System.IO.Compression" Condition="'$(TargetFramework)'=='net48'" />
+        <Reference Include="Microsoft.VisualBasic" Condition="'$(TargetFramework)'=='net48'" />
 		<Reference Include="System.Drawing" Condition="'$(TargetFramework)'=='net48'" />
 <Folder Include="Models\" />
 		<AvaloniaResource Include="Assets\**" />

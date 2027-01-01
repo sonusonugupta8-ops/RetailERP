@@ -72,6 +72,7 @@ public partial class MainWindow
         var gstin=new CheckBox{Content="Show GSTIN",IsChecked=design.ShowGstin};
         var phone=new CheckBox{Content="Show phone",IsChecked=design.ShowPhone};
         var email=new CheckBox{Content="Show email",IsChecked=design.ShowEmail};
+        var boldItems=new CheckBox{Content="Bold item names",IsChecked=design.BoldItemNames};
         var stripe=new CheckBox{Content="Shade alternate rows",IsChecked=design.StripedRows};
         var footer=Box("Footer message",design.Footer);
         var centerFooter=new CheckBox{Content="Center footer message",IsChecked=design.CenterFooter};
@@ -107,6 +108,7 @@ public partial class MainWindow
                 design.HeadingSize=(int)(headingSize.SelectedItem ?? 16);
                 design.LogoAboveName=headerLayout.SelectedIndex==0;
                 design.CenterName=true;design.ShowBusinessName=showName.IsChecked==true;design.ShowLogo=showLogo.IsChecked==true;
+                design.BoldItemNames=boldItems.IsChecked==true;
                 design.StripedRows=stripe.IsChecked==true;
                 design.ShowAddress=address.IsChecked==true;design.ShowGstin=gstin.IsChecked==true;
                 design.ShowPhone=phone.IsChecked==true;design.ShowEmail=email.IsChecked==true;
@@ -150,6 +152,7 @@ public partial class MainWindow
         }
         Columns();
         foreach(var option in summaryOptions)option.IsCheckedChanged+=(_,_)=>Update();
+        boldItems.IsCheckedChanged+=(_,_)=>Update();
         centerFooter.IsCheckedChanged+=(_,_)=>Update();
         title.TextChanged+=(_,_)=>Update();footer.TextChanged+=(_,_)=>Update();
         headerLayout.SelectionChanged+=(_,_)=>Update();
@@ -163,7 +166,7 @@ public partial class MainWindow
             BusinessDetails(()=>{db.FillBusinessSnapshot(sample);restore();DialogPanel.Width=Math.Min(1280,Bounds.Width-32);Update();});
         });
         var settings=Stack(T("Heading",17,true),title,Row("*,*",T("Name size"),headingSize),T("Header layout"),headerLayout,showName,showLogo,
-            LogoPicker(value=>{logo=value;Update();}),T("Business details on bill",16,true),editContact,address,gstin,phone,email,stripe,T("Visible columns • move with arrows",16,true),columnList,summaryPanel,
+            LogoPicker(value=>{logo=value;Update();}),T("Business details on bill",16,true),editContact,address,gstin,phone,email,stripe,boldItems,T("Visible columns • move with arrows",16,true),columnList,summaryPanel,
             T("Footer"),footer,centerFooter,message);
         var editor=Row("300,*",new ScrollViewer{Content=settings},new ScrollViewer{Content=preview});
         editor.Height=Math.Max(280,Bounds.Height-190);

@@ -229,11 +229,13 @@ public static class CompactInvoice
             y += 16;
         }
 
+        bool BoldItem(int i) => selected[i] == 0 && design?.BoldItemNames != false;
+
         void ItemRow(string[] values, int index)
         {
             var cells = selected.Select(i=>values[i]).Select((value, i) =>
             {
-                paint.Typeface = selected[i] == 0 || selected[i] == 11 ? bold : regular;
+                paint.Typeface = BoldItem(i) || selected[i] == 11 ? bold : regular;
                 paint.TextSize = selected[i] == 0 ? 6f : 6.5f;
                 if (Numeric(i) && paint.MeasureText(value) > widths[i] - 6)
                     paint.TextSize = Math.Max(5.5f, paint.TextSize * (widths[i] - 6) / paint.MeasureText(value));
@@ -264,7 +266,7 @@ public static class CompactInvoice
                     float baseline = y + (height - visible * 8.5f) / 2 + 6.5f;
                     for (int j = 0; j < visible; j++)
                         Label(cell.lines[offset+j], Numeric(i) ? x + widths[i] - 3 : x + 3,
-                            baseline + j * 8.5f, cell.size, selected[i] == 0 || selected[i] == 11, Numeric(i), selected[i] == 0);
+                            baseline + j * 8.5f, cell.size, BoldItem(i) || selected[i] == 11, Numeric(i), BoldItem(i));
                     x += widths[i];
                 }
                 offset += take;

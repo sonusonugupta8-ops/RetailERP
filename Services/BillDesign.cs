@@ -9,6 +9,7 @@ namespace RetailERP.Services;
 public class BillDesign
 {
     public float Width = 8.2f, Height = 6;
+    public bool BoldItemNames = true;
     public bool AutoHeight;
     public string Title = "INVOICE";
     public bool CenterName = true, ShowBusinessName = true, ShowLogo = true, StripedRows = true;

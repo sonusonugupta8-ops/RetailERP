@@ -21,6 +21,23 @@ public partial class MainWindow
         {
             Directory.CreateDirectory(dir);demo=true;live=Path.Combine(dir,"restaurant.db");
             db=new Store(live);db.Create("Example Restaurant","DEMO","Restaurant","","Demo","demo-only");db.Login("Demo","demo-only");
+            var args=Environment.GetCommandLineArgs();
+            var mappedFile=Array.IndexOf(args,"--verify-menu-file");
+            if(mappedFile>=0)
+            {
+                EnterShop();MapRestaurantMenu(args[mappedFile+1]);
+                void Click(string caption)=>Actions.Children.OfType<Button>().Single(b=>b.Content?.ToString()==caption).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                Click("Preview");
+                if(!Actions.Children.OfType<Button>().Any(b=>b.Content?.ToString()=="Confirm import"))
+                    throw new Exception("Preview blocked: "+string.Join(" ",Form.Children.OfType<TextBlock>().Select(t=>t.Text).Take(1)).Substring(0,Math.Min(200,Form.Children.OfType<TextBlock>().First().Text!.Length)));
+                Click("Confirm import");
+                for(int wait=0;busy && wait<600;wait++)await Task.Delay(100);
+                if(busy || Shade.IsVisible)throw new Exception("Import did not complete: "+Error.Text);
+                string count=db.One("select count(*) from items");
+                string prepared=db.One("select count(*) from items where instr(data,'<PurchasedItem>false</PurchasedItem>')>0 and stock=0");
+                File.WriteAllText("capture-status.txt","Imported "+count+" items, "+prepared+" prepared with zero stock, "+db.MenuCategories().Sum(c=>c.Options.Count)+" category options.");
+                db.Dispose();Directory.Delete(dir,true);return;
+            }
             db.SaveMenuCategories(new System.Collections.Generic.List<MenuCategory>{
                 new MenuCategory{Name=Store.MenuGroupName,Options=new System.Collections.Generic.List<string>{"Rice","Dal"}}
             });
